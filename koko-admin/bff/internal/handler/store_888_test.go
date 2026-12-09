@@ -48,7 +48,7 @@ func Test888Settlement(t *testing.T) {
 	if err := d.Seed888Inventory(ctx); err != nil {
 		t.Fatal(err)
 	}
-	items, _, _, err := d.list888Inventory(ctx, "0520", 0)
+	items, _, _, err := d.list888Inventory(ctx, "0520", 0, true)
 	if err != nil || len(items) == 0 || items[0].Code != "8880520" {
 		t.Fatalf("missing exact result: %v (%v)", items, err)
 	}
@@ -94,12 +94,16 @@ func Test888Settlement(t *testing.T) {
 	if err := d.Seed888Inventory(ctx); err != nil {
 		t.Fatal(err)
 	}
-	items, _, _, err = d.list888Inventory(ctx, "8880520", 0)
+	items, _, _, err = d.list888Inventory(ctx, "8880520", 0, false)
 	if err != nil || len(items) != 0 {
 		t.Fatalf("sold number returned after seeding: %v (%v)", items, err)
 	}
-	items, _, _, err = d.list888Inventory(ctx, "8880521", 0)
-	if err != nil || len(items) != 1 {
+	items, _, _, err = d.list888Inventory(ctx, "0520", 0, true)
+	if err != nil || len(items) == 0 || items[0].Code != "8880520" || !items[0].Sold {
+		t.Fatalf("sold number did not retain its search position after seeding: %v (%v)", items, err)
+	}
+	items, _, _, err = d.list888Inventory(ctx, "8880521", 0, true)
+	if err != nil || len(items) != 1 || items[0].Sold {
 		t.Fatalf("insufficient funds removed available number: %v (%v)", items, err)
 	}
 	for _, check := range []struct {

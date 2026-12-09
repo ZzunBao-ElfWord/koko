@@ -43,6 +43,7 @@ func New(d handler.Deps, auditCol *mongo.Collection, adminUsersCol *mongo.Collec
 	api.GET("/public/invite-codes/holder", middleware.RateLimit(60, time.Minute), d.ListInvitePassesByHolder)
 	api.GET("/public/invite-codes/store", middleware.RateLimit(60, time.Minute), d.ListInviteStore)
 	// 商店（项目制）：项目详情 + 售卖型靓号购买（需用户自身会话）
+	api.GET("/public/store/premium", middleware.RateLimit(120, time.Minute), d.ListPremiumStoreNumbers)
 	api.GET("/public/store/888", middleware.RateLimit(120, time.Minute), d.List888Numbers)
 	api.POST("/public/store/888/:code/purchase", middleware.RateLimit(30, time.Minute), d.Purchase888Number)
 	api.GET("/public/store/projects/:pid", middleware.RateLimit(120, time.Minute), d.StoreProjectDetail)

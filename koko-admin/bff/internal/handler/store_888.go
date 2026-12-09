@@ -62,6 +62,7 @@ const inventory888Collection = "store_888_inventory"
 type inventory888Item struct {
 	Code     string `bson:"_id" json:"code"`
 	Price    int64  `bson:"price" json:"price"`
+	Sold     bool   `bson:"sold" json:"sold"`
 	Position int    `bson:"position" json:"-"`
 }
 
@@ -86,13 +87,20 @@ func (d Deps) Seed888Inventory(ctx context.Context) error {
 	return err
 }
 
-func (d Deps) list888Inventory(ctx context.Context, query string, offset int) ([]inventory888Item, int, bool, error) {
+func (d Deps) list888Inventory(ctx context.Context, query string, offset int, includeSold bool) ([]inventory888Item, int, bool, error) {
 	exact := ""
 	if len(query) == 4 {
 		exact = "888" + query
 	}
+	match := bson.M{"_id": bson.M{"$regex": query}, "sold": false}
+	available := bson.M{"owned.0": bson.M{"$exists": false}, "legacy.0": bson.M{"$exists": false}}
+	visible := available
+	if includeSold {
+		match["sold"] = bson.M{"$in": bson.A{false, true}}
+		visible = bson.M{"$or": bson.A{bson.M{"sold": true}, available}}
+	}
 	pipeline := []bson.M{
-		{"$match": bson.M{"sold": false, "_id": bson.M{"$regex": query}}},
+		{"$match": match},
 		{"$set": bson.M{"position": bson.M{"$cond": bson.A{
 			bson.M{"$eq": bson.A{"$_id", exact}}, 0, "$position",
 		}}}},
@@ -100,9 +108,9 @@ func (d Deps) list888Inventory(ctx context.Context, query string, offset int) ([
 		{"$sort": bson.M{"position": 1}},
 		{"$lookup": bson.M{"from": "channel_numbers", "localField": "_id", "foreignField": "_id", "as": "owned"}},
 		{"$lookup": bson.M{"from": "invite_codes", "localField": "_id", "foreignField": "code", "as": "legacy"}},
-		{"$match": bson.M{"owned.0": bson.M{"$exists": false}, "legacy.0": bson.M{"$exists": false}}},
+		{"$match": visible},
 		{"$limit": 25},
-		{"$project": bson.M{"_id": 1, "price": 1, "position": 1}},
+		{"$project": bson.M{"_id": 1, "price": 1, "position": 1, "sold": 1}},
 	}
 	cursor, err := d.AdminCol(inventory888Collection).Aggregate(ctx, pipeline)
 	if err != nil {
@@ -131,7 +139,7 @@ func (d Deps) List888Numbers(c *gin.Context) {
 	}
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 8*time.Second)
 	defer cancel()
-	items, nextOffset, hasMore, err := d.list888Inventory(ctx, query, offset)
+	items, nextOffset, hasMore, err := d.list888Inventory(ctx, query, offset, c.Query("include_sold") == "true")
 	if err != nil {
 		d.Log.Error("list 888 inventory failed", "error", err)
 		c.JSON(http.StatusServiceUnavailable, gin.H{"message": "暂时无法加载靓号"})
