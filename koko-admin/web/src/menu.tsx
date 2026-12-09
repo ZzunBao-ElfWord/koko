@@ -5,6 +5,8 @@ import Reports from './pages/Reports';
 import Users from './pages/Users';
 import Messages from './pages/Messages';
 import Spaces from './pages/Spaces';
+import InviteCodes from './pages/InviteCodes';
+import StoreProjects from './pages/StoreProjects';
 import Media from './pages/Media';
 import BannedWords from './pages/BannedWords';
 import Announcements from './pages/Announcements';
@@ -71,6 +73,20 @@ export const menuItems: MenuItem[] = [
     glyph: '🏠',
     roles: mods,
     element: <Spaces />,
+  },
+  {
+    path: '/invite-codes',
+    label: '邀请码配置',
+    glyph: '#️⃣',
+    roles: mods,
+    element: <InviteCodes />,
+  },
+  {
+    path: '/store-projects',
+    label: '商店项目',
+    glyph: '🏷️',
+    roles: mods,
+    element: <StoreProjects />,
   },
   {
     path: '/media',

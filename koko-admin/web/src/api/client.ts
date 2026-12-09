@@ -638,6 +638,153 @@ export const chainApi = {
   },
 };
 
+// ===== 邀请码配置（数字邀请码 + 内部凭证；对外不出现 NFT 字样） =====
+
+export interface InviteCodeRow {
+  id: string;
+  code: string;
+  server_id: string;
+  server_name: string;
+  partner_name: string;
+  status: string;
+  max_uses: number;
+  used_count: number;
+  expires_at_ms: number;
+  transfer_enabled: boolean;
+  chain_ready: boolean;
+  pause_pending?: boolean;
+  title: string;
+  cover_url: string;
+  category?: InviteCategory;
+  allocation?: InviteAllocation;
+  allocation_name?: string;
+  price_cents?: number;
+  sold?: boolean;
+  sold_at_ms?: number;
+  created_at: string;
+  updated_at: string;
+  // 仅 super_admin 可见
+  stoat_code?: string;
+  auth_id?: string;
+  chain_address?: string;
+  owner_address?: string;
+  token_id?: string;
+  tx_hash?: string;
+  paused?: boolean;
+}
+
+/// 商店分类：官方产品 / 社区产品 / 主播产品（以「项目=空间」为配置层级）
+export type InviteCategory = 'official' | 'community' | 'anchor';
+
+/// 获取方式：空投给主播 / 商店售卖
+export type InviteAllocation = 'airdrop' | 'sale';
+
+/// 商店项目 = 一个空间靓号项目
+export interface StoreProjectRow {
+  server_id: string;
+  server_name: string;
+  name: string;
+  description: string;
+  cover_url: string;
+  category: InviteCategory;
+  category_name: string;
+  listed: boolean;
+  sort: number;
+  item_count: number;
+  available_count: number;
+  sale_count: number;
+  airdrop_count: number;
+  total_used: number;
+  configured: boolean;
+}
+
+export interface InviteCodeCreate {
+  code: string;
+  server_id: string;
+  channel_id?: string;
+  auth_id: string;
+  chain_address: string;
+  koko_user_id?: string;
+  partner_name?: string;
+  title?: string;
+  cover_url?: string;
+  max_uses?: number;
+  expires_at_ms?: number;
+  category?: InviteCategory;
+  allocation?: InviteAllocation;
+  price_cents?: number;
+}
+
+export interface InviteCodeUpdate {
+  title?: string;
+  cover_url?: string;
+  partner_name?: string;
+  max_uses?: number;
+  expires_at_ms?: number;
+  transfer_enabled?: boolean;
+  category?: InviteCategory;
+  allocation?: InviteAllocation;
+  price_cents?: number;
+}
+
+export async function fetchInviteCodes(q: string, status: string, page: number): Promise<Page<InviteCodeRow>> {
+  const { data } = await api.get<Page<InviteCodeRow>>('/invite-codes', {
+    params: { q, status, page, page_size: 20 },
+  });
+  return data;
+}
+
+export function createInviteCode(body: InviteCodeCreate) {
+  return api.post('/invite-codes', body);
+}
+
+export function updateInviteCode(code: string, body: InviteCodeUpdate) {
+  return api.patch(`/invite-codes/${code}`, body);
+}
+
+export async function fetchStoreProjects(): Promise<StoreProjectRow[]> {
+  const { data } = await api.get<{ items: StoreProjectRow[] }>('/store-projects');
+  return data.items ?? [];
+}
+
+export function saveStoreProject(
+  serverId: string,
+  body: {
+    name: string;
+    description?: string;
+    cover_url?: string;
+    category: InviteCategory;
+    listed: boolean;
+    sort: number;
+  },
+) {
+  return api.put(`/store-projects/${encodeURIComponent(serverId)}`, body);
+}
+
+export function deleteStoreProject(serverId: string) {
+  return api.delete(`/store-projects/${encodeURIComponent(serverId)}`);
+}
+
+export function revokeInviteCode(code: string) {
+  return api.post(`/invite-codes/${code}/revoke`);
+}
+
+// 链上冻结状态与业务状态不一致时手动重试（仅 super_admin）
+export function syncInviteCodePause(code: string) {
+  return api.post(`/invite-codes/${code}/sync-pause`);
+}
+
+// 从链上拉取当前持有人写回业务库（仅 super_admin）
+export function syncInviteCodeOwner(code: string) {
+  return api.post(`/invite-codes/${code}/sync-owner`);
+}
+
+// 可用的 B2B 授权（创建邀请码时选择合作授权）
+export async function fetchAuthOptions(): Promise<{ authId: string; ipOwner: string; contractNo: string; valid: boolean }[]> {
+  const res = await chainApi.get<{ authId: string; ipOwner: string; contractNo: string; valid: boolean }[]>('auth/list');
+  return res.code === 200 && Array.isArray(res.data) ? res.data : [];
+}
+
 // ===== B 端合作申请（BFF 原生，非链代理） =====
 
 export type B2bStatus = 'pending' | 'contacted' | 'signed' | 'active' | 'rejected';

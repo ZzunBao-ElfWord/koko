@@ -9,7 +9,7 @@
 // 若容器内没有挂载该文件，可直接粘贴本脚本内容到 mongosh 交互 shell 执行。
 //
 // 权限设计：
-//   - revolt 库：find（全部集合） + update（仅 users / safety_reports 两个集合）
+//   - revolt 库：find（全部集合） + 按集合授予审核和商店写权限
 //   - koko_admin 库：readWrite（后台账号、审计日志）
 //   - 不含 dropCollection / dropDatabase / createUser 等任何高危动作
 
@@ -41,6 +41,14 @@ const roleDef = {
     {
       resource: { db: REVOLT_DB, collection: 'safety_reports' },
       actions: ['find', 'update'],
+    },
+    {
+      resource: { db: REVOLT_DB, collection: 'wallets' },
+      actions: ['update'],
+    },
+    {
+      resource: { db: REVOLT_DB, collection: 'wallet_transactions' },
+      actions: ['insert'],
     },
   ],
   roles: [],

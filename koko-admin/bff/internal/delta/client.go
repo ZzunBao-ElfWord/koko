@@ -37,8 +37,20 @@ type Response struct {
 	ContentType string
 }
 
-// Forward 转发一次请求。path 形如 /channels/abc/messages/xyz（不含 query）。
+// Forward 转发一次请求（使用服务端持有的管理员 Token）。
+// path 形如 /channels/abc/messages/xyz（不含 query）。
 func (c *Client) Forward(ctx context.Context, method, path, rawQuery string, body []byte, contentType string) (*Response, error) {
+	return c.forward(ctx, method, path, rawQuery, body, contentType, c.token)
+}
+
+// ForwardWithToken 以调用方传入的会话 Token 转发一次请求。
+// 用于 C 端「使用邀请码加入空间」——必须以终端用户身份调用 Stoat，
+// 不能在服务端替换为管理员 Token（否则加入的是后台账号）。
+func (c *Client) ForwardWithToken(ctx context.Context, method, path, rawQuery string, body []byte, contentType, token string) (*Response, error) {
+	return c.forward(ctx, method, path, rawQuery, body, contentType, token)
+}
+
+func (c *Client) forward(ctx context.Context, method, path, rawQuery string, body []byte, contentType, token string) (*Response, error) {
 	url := c.baseURL + "/" + strings.TrimPrefix(path, "/")
 	if rawQuery != "" {
 		url += "?" + rawQuery
@@ -52,8 +64,8 @@ func (c *Client) Forward(ctx context.Context, method, path, rawQuery string, bod
 	if err != nil {
 		return nil, err
 	}
-	if c.token != "" {
-		req.Header.Set(c.header, c.token)
+	if token != "" {
+		req.Header.Set(c.header, token)
 	}
 	if contentType != "" {
 		req.Header.Set("Content-Type", contentType)

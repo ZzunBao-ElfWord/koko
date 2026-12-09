@@ -16,10 +16,9 @@ type ipWindow struct {
 	mu         sync.Mutex
 }
 
-var ipLimiter sync.Map // ip(string) -> *ipWindow
-
 // RateLimit 按 IP 限流：max 次每 window。超限返回 429。
 func RateLimit(max int, window time.Duration) gin.HandlerFunc {
+	var ipLimiter sync.Map // Each route tracks its own IP windows.
 	now := func() int64 { return time.Now().UnixNano() }
 	cutoff := int64(window)
 
@@ -33,11 +32,8 @@ func RateLimit(max int, window time.Duration) gin.HandlerFunc {
 		cur := now()
 		// 清理过期
 		start := 0
-		for i := len(w.timestamps) - 1; i >= 0; i-- {
-			if cur-w.timestamps[i] < cutoff {
-				break
-			}
-			start = i + 1
+		for start < len(w.timestamps) && cur-w.timestamps[start] >= cutoff {
+			start++
 		}
 		if start > 0 {
 			w.timestamps = w.timestamps[start:]
