@@ -56,14 +56,39 @@ func main() {
 	}
 
 	deps := handler.Deps{
-		Cfg:        cfg,
-		Log:        log,
-		Mongo:      client,
-		Delta:      delta.New(cfg.DeltaBaseURL, cfg.DeltaAdminToken, cfg.DeltaTokenHeader),
-		Autumn:     delta.New(cfg.AutumnBaseURL, cfg.DeltaAdminToken, cfg.DeltaTokenHeader),
-		LinkSprite: delta.New(cfg.LinkSpriteBaseURL, cfg.LinkSpriteAPIKey, "X-API-Key"),
-		Minio:      connectMinio(cfg, log),
-		Agora:      ag,
+		Withdrawals: delta.New(cfg.WithdrawalBaseURL, cfg.WithdrawalAdminToken, "X-Withdrawal-Admin-Token"),
+		Cfg:         cfg,
+		Log:         log,
+		Mongo:       client,
+		Delta:       delta.New(cfg.DeltaBaseURL, cfg.DeltaAdminToken, cfg.DeltaTokenHeader),
+		Autumn:      delta.New(cfg.AutumnBaseURL, cfg.DeltaAdminToken, cfg.DeltaTokenHeader),
+		LinkSprite:  delta.New(cfg.LinkSpriteBaseURL, cfg.LinkSpriteAPIKey, "X-API-Key"),
+		Minio:       connectMinio(cfg, log),
+		Agora:       ag,
+	}
+
+	inventoryCtx, cancelInventory := context.WithTimeout(ctx, 30*time.Second)
+	err = deps.Seed888Inventory(inventoryCtx)
+	cancelInventory()
+	if err != nil {
+		log.Error("初始化 888 商店库存失败", "error", err)
+		os.Exit(1)
+	}
+
+	if cfg.Store888SalesEnabled {
+		topologyCtx, cancelTopology := context.WithTimeout(ctx, 5*time.Second)
+		var topology struct {
+			ReplicaSet string `bson:"setName"`
+			Message    string `bson:"msg"`
+		}
+		err = client.Database("admin").RunCommand(topologyCtx, bson.D{{Key: "hello", Value: 1}}).Decode(&topology)
+		cancelTopology()
+		deps.Store888Purchases = err == nil && (topology.ReplicaSet != "" || topology.Message == "isdbgrid")
+		if !deps.Store888Purchases {
+			log.Warn("MongoDB 事务不可用，888 商店仅开放浏览", "error", err)
+		}
+	} else {
+		log.Info("888 商店开售开关关闭，仅开放浏览")
 	}
 
 	r := router.New(deps, auditLogs, adminUsers)
@@ -80,16 +105,26 @@ func connectMinio(cfg *config.Config, log *slog.Logger) *minio.Client {
 		log.Warn("MINIO_ACCESS_KEY/MINIO_SECRET_KEY 未配置，媒体删除将只清理索引不清对象")
 		return nil
 	}
+	lookup := minio.BucketLookupPath
+	if !cfg.MinioPathStyle {
+		lookup = minio.BucketLookupDNS
+	}
 	mc, err := minio.New(cfg.MinioEndpoint, &minio.Options{
-		Creds:  credentials.NewStaticV4(cfg.MinioAccessKey, cfg.MinioSecretKey, ""),
-		Secure: false,
-		// 内网容器名直连，强制 path 风格，避免依赖 bucket 虚拟主机别名
-		BucketLookup: minio.BucketLookupPath,
+		Creds:        credentials.NewStaticV4(cfg.MinioAccessKey, cfg.MinioSecretKey, ""),
+		Secure:       cfg.MinioUseSSL,
+		Region:       cfg.MinioRegion,
+		BucketLookup: lookup,
 	})
 	if err != nil {
-		log.Error("MinIO 客户端初始化失败", "error", err)
+		log.Error("对象存储客户端初始化失败", "error", err)
 		return nil
 	}
+	log.Info("对象存储客户端已初始化",
+		"endpoint", cfg.MinioEndpoint,
+		"bucket", cfg.MinioBucket,
+		"region", cfg.MinioRegion,
+		"ssl", cfg.MinioUseSSL,
+		"path_style", cfg.MinioPathStyle)
 	return mc
 }
 

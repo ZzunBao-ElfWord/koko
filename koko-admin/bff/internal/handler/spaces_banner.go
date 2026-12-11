@@ -15,7 +15,7 @@ import (
 	"koko-admin-bff/internal/middleware"
 )
 
-// 附件存于 Autumn，审核记录存于后台自有数据库。只有审核通过才更新 Stoat 空间头图。
+// 新头图存于后台数据库。旧版 Autumn 记录仍可审核。
 const (
 	spaceBannerCollection = "space_banner_reviews"
 	bannerStatusPending   = "pending"
@@ -25,7 +25,13 @@ const (
 )
 
 type spaceBannerPending struct {
-	SpaceID         string    `bson:"_id"`
+	SpaceID      string `bson:"_id"`
+	PendingCover struct {
+		ID string `bson:"id"`
+	} `bson:"pending_cover"`
+	PublishedCover struct {
+		ID string `bson:"id"`
+	} `bson:"published_cover"`
 	AttachmentID    string    `bson:"attachment_id" json:"attachment_id"`
 	Filename        string    `bson:"filename" json:"filename"`
 	Status          string    `bson:"status" json:"status"`
@@ -89,7 +95,7 @@ func (d Deps) loadSpaceBanner(ctx context.Context, spaceID string) (string, *spa
 	}
 
 	var pending spaceBannerPending
-	err = d.AdminCol(spaceBannerCollection).FindOne(ctx, bson.M{"_id": spaceID}).Decode(&pending)
+	err = d.AdminCol(spaceBannerCollection).FindOne(ctx, bson.M{"_id": spaceID}, options.FindOne().SetProjection(bson.M{"pending_cover.data": 0, "published_cover.data": 0})).Decode(&pending)
 	if err == mongo.ErrNoDocuments {
 		return currentID, nil, nil
 	}
@@ -124,7 +130,11 @@ func (d Deps) bannerView(currentID string, pending *spaceBannerPending) spaceBan
 			Status:       bannerStatusApproved,
 		}
 	}
-	if pending != nil {
+	if pending != nil && pending.PublishedCover.ID != "" {
+		id := pending.PublishedCover.ID
+		view.Current = &spaceBannerInfo{AttachmentID: id, URL: spaceCoverPath(pending.SpaceID, id), Status: bannerStatusApproved}
+	}
+	if pending != nil && pending.AttachmentID != "" {
 		view.Pending = &spaceBannerInfo{
 			AttachmentID: pending.AttachmentID,
 			URL:          d.bannerURL(pending.AttachmentID),
@@ -133,6 +143,9 @@ func (d Deps) bannerView(currentID string, pending *spaceBannerPending) spaceBan
 			Filename:     pending.Filename,
 			UploadedBy:   pending.UploadedBy,
 			ReviewedBy:   pending.ReviewedBy,
+		}
+		if pending.PendingCover.ID == pending.AttachmentID {
+			view.Pending.URL = ""
 		}
 		if !pending.UploadedAt.IsZero() {
 			t := pending.UploadedAt
@@ -203,6 +216,24 @@ func (d Deps) ReviewSpaceBanner(c *gin.Context) {
 
 	reviews := d.AdminCol(spaceBannerCollection)
 	filter := bson.M{"_id": spaceID, "attachment_id": req.AttachmentID, "status": bannerStatusPending}
+	if pending.PendingCover.ID == pending.AttachmentID {
+		now := time.Now().UTC()
+		actor := c.GetString(middleware.CtxActorName)
+		fields := bson.M{"status": bannerStatusRejected, "note": note, "reviewed_at": now, "reviewed_by": actor}
+		var update any = bson.M{"$set": fields}
+		if req.Action == "approve" {
+			fields["status"] = bannerStatusApproved
+			fields["note"] = ""
+			fields["published_cover"] = "$pending_cover"
+			fields["reviewed_by"] = bson.M{"$literal": actor}
+			update = mongo.Pipeline{bson.D{{Key: "$set", Value: fields}}}
+		}
+		result, err := reviews.UpdateOne(ctx, filter, update)
+		if d.checkBannerReviewUpdate(c, result, err) {
+			d.GetSpaceBanner(c)
+		}
+		return
+	}
 	status := bannerStatusRejected
 	now := time.Now().UTC()
 	actor := c.GetString(middleware.CtxActorName)

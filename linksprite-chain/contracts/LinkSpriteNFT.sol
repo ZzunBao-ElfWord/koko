@@ -260,6 +260,10 @@ contract LinkSpriteNFT {
         _owners[tokenId] = to;
 
         emit Transfer(from, to, tokenId);
+
+        // 转赠成功后登记合规记录：转出方计冷却与月频次，接收方进入冷却期。
+        // 与 canTransfer 的校验在同一笔交易内，若记录失败则整笔回滚，保证不出现"已转账未计数"。
+        transferPolicy.recordTransferPair(from, to);
     }
 
     function _isApprovedOrOwner(address spender, uint256 tokenId) internal view returns (bool) {

@@ -6,3 +6,14 @@ admin.kokokongkong.com {
 	encode gzip
 	reverse_proxy koko-admin:8093
 }
+
+# 在对外提供 /api 的每个站点（或共用路由块）中放到普通 /api 规则之前。
+# 上线管理员后台后再启用。后台到 Delta 的内网连接不经过这个入口。
+# @legacySpaceEdit {
+#     method PATCH
+#     path_regexp legacySpaceEdit ^/api/servers/([0-9A-HJKMNP-TV-Z]{26})/?$
+# }
+# route @legacySpaceEdit {
+#     rewrite * /api/v1/internal/space-edits/{re.legacySpaceEdit.1}
+#     reverse_proxy koko-admin:8093
+# }

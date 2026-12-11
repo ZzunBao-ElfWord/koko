@@ -1,0 +1,98 @@
+--- a/wallet_withdrawals.py
++++ b/wallet_withdrawals.py
+@@ -5,6 +5,7 @@
+ import time
+ from typing import Literal
+ 
++from cryptography.fernet import Fernet
+ from fastapi import APIRouter, Header, HTTPException
+ from fastapi.concurrency import run_in_threadpool
+ from pydantic import BaseModel, ConfigDict, Field
+@@ -54,10 +55,47 @@
+     return max(0, min(wallet.get("available", 0), earned))
+ 
+ 
++def requires_alipay_account():
++    return os.getenv("WALLET_WITHDRAWAL_REQUIRE_ALIPAY", "false").lower() == "true"
++
++
++class AlipayAccountRequest(BaseModel):
++    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
++    account: str = Field(min_length=5, max_length=128)
++
++
++def bind_alipay_account(uid, account):
++    if not enabled() or not requires_alipay_account():
++        raise HTTPException(503, "支付宝收款账号绑定暂未开放")
++    if not verified(uid):
++        raise HTTPException(403, "请先完成实名认证")
++    if not re.fullmatch(r"1[0-9]{10}|[^\s@]+@[^\s@]+\.[^\s@]+", account):
++        raise HTTPException(422, "请输入有效的支付宝手机号或邮箱")
++    try:
++        cipher = Fernet(os.environ["WALLET_WITHDRAWAL_ACCOUNT_KEY"].encode())
++    except (KeyError, ValueError):
++        raise HTTPException(503, "收款账号服务暂不可用") from None
++    masked = f"{account[:3]}****{account[-4:]}" if account.isascii() and account.isdigit() else f"{account[0]}***@***"
++    mdb.wallets.update_one(
++        {"_id": uid},
++        {"$setOnInsert": {"available": 0, "frozen": 0, "kcoin": 0,
++                          "total_income": 0, "updated_at": time.time()},
++         "$set": {"withdrawal_alipay": {
++            "encrypted_account": cipher.encrypt(account.encode()).decode(),
++            "masked_account": masked,
++        }}},
++        upsert=True,
++    )
++    return {"masked_alipay_account": masked}
++
++
+ def public_order(order):
+     if order is None:
+         return None
+-    return {key: order[key] for key in ("request_id", "amount_cents", "status", "created_at")}
++    public = {key: order[key] for key in ("request_id", "amount_cents", "status", "created_at")}
++    if order.get("alipay_destination"):
++        public["masked_alipay_account"] = order["alipay_destination"]["masked_account"]
++    return public
+ 
+ 
+ def get_status(uid):
+@@ -65,6 +103,8 @@
+     pending = wallet.get("withdrawal_pending")
+     orders = wallet.get("withdrawals", {})
+     return {"enabled": enabled(), "verified": verified(uid),
++            "requires_alipay_account": requires_alipay_account(),
++            "masked_alipay_account": wallet.get("withdrawal_alipay", {}).get("masked_account"),
+             "available_cents": available(uid, wallet) if enabled() else 0,
+             "min_cents": MIN_CENTS, "max_cents": MAX_CENTS,
+             "pending": public_order(orders.get(pending)),
+@@ -91,8 +131,15 @@
+     field = "withdrawals." + req.request_id
+     order = {"request_id": req.request_id, "amount_cents": req.amount_cents,
+              "status": "pending", "created_at": int(time.time())}
++    destination = wallet.get("withdrawal_alipay")
++    if requires_alipay_account() and not destination:
++        raise HTTPException(409, "请先绑定支付宝收款账号")
++    destination_filter = {}
++    if destination:
++        order["alipay_destination"] = destination
++        destination_filter["withdrawal_alipay"] = destination
+     result = mdb.wallets.find_one_and_update(
+-        {"_id": uid, "withdrawal_pending": None, field: {"$exists": False},
++        {**destination_filter, "_id": uid, "withdrawal_pending": None, field: {"$exists": False},
+          "available": {"$gte": req.amount_cents},
+          "withdrawal_paid_cents": wallet.get("withdrawal_paid_cents"),
+          "$or": [{"apple_refund_debt": 0}, {"apple_refund_debt": {"$exists": False}}]},
+@@ -208,6 +255,12 @@
+     return await run_in_threadpool(get_status, uid)
+ 
+ 
++@router.put("/alipay-account")
++async def bind_account(req: AlipayAccountRequest, x_session_token: str = Header("")):
++    uid = await user_id(x_session_token)
++    return await run_in_threadpool(bind_alipay_account, uid, req.account)
++
++
+ @router.post("")
+ async def create(req: WithdrawalRequest, x_session_token: str = Header("")):
+     uid = await user_id(x_session_token)

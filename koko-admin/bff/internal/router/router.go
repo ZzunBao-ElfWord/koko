@@ -32,12 +32,36 @@ func New(d handler.Deps, auditCol *mongo.Collection, adminUsersCol *mongo.Collec
 
 	// 公开：登录
 	api.POST("/auth/login", d.Login)
+	api.PATCH("/internal/space-edits/:id", d.GuardSpaceEdit)
 
 	// 公开：B 端合作申请（限流，无 JWT）
 	api.POST("/public/b2b-apply", middleware.RateLimit(5, time.Minute), d.SubmitB2bApply)
 
 	// 公开：App 读取空间头部卡片跳转链接（按空间区分，未配置返回空串）
+	api.GET("/public/discovery/cards", middleware.RateLimit(300, time.Minute), d.GetDiscoveryCards)
+	api.GET("/public/discovery/images/:id", middleware.RateLimit(600, time.Minute), d.GetDiscoveryImage)
 	api.GET("/public/spaces/:id/header-link", middleware.RateLimit(300, time.Minute), d.GetPublicSpaceHeaderLink)
+	api.GET("/public/spaces/:id/numbers", middleware.RateLimit(300, time.Minute), d.GetPublicSpaceNumbers)
+
+	api.GET("/public/spaces/:id/cover/:image", d.GetPublishedSpaceCover)
+	api.POST("/public/spaces/:id/cover-submissions", middleware.RateLimit(10, time.Minute), d.SubmitSpaceCover)
+
+	// 公开：数字邀请码 C 端预览 / 我的邀请函 / 商店合集 / 链上元数据 / 加入（加入需用户 X-Session-Token）
+	api.GET("/public/invite-codes/holder", middleware.RateLimit(60, time.Minute), d.ListInvitePassesByHolder)
+	api.GET("/public/invite-codes/store", middleware.RateLimit(60, time.Minute), d.ListInviteStore)
+	// 商店（项目制）：项目详情 + 售卖型靓号购买（需用户自身会话）
+	api.GET("/public/store/premium", middleware.RateLimit(120, time.Minute), d.ListPremiumStoreNumbers)
+	api.GET("/public/store/888", middleware.RateLimit(120, time.Minute), d.List888Numbers)
+	api.POST("/public/store/888/:code/purchase", middleware.RateLimit(30, time.Minute), d.Purchase888Number)
+	api.GET("/public/store/projects/:pid", middleware.RateLimit(120, time.Minute), d.StoreProjectDetail)
+	api.POST("/public/store/items/:code/purchase", middleware.RateLimit(30, time.Minute), d.PurchaseStoreItem)
+	api.GET("/public/channel-numbers/mine", middleware.RateLimit(60, time.Minute), d.ListOwnedChannelNumbers)
+	api.GET("/public/channel-numbers/channel/:channelID", middleware.RateLimit(120, time.Minute), d.ListBoundChannelNumbers)
+	api.PATCH("/public/channel-numbers/:number/binding", middleware.RateLimit(30, time.Minute), d.UpdateChannelNumberBinding)
+	api.POST("/public/channel-numbers/:number/transfer", middleware.RateLimit(20, time.Minute), d.TransferChannelNumber)
+	api.GET("/public/invite-codes/resolve", middleware.RateLimit(120, time.Minute), d.ResolveInviteCode)
+	api.GET("/public/invite-codes/:code/metadata", middleware.RateLimit(120, time.Minute), d.InviteCodeMetadata)
+	api.POST("/public/invite-codes/:code/join", middleware.RateLimit(60, time.Minute), d.JoinInviteCode)
 
 	// 公开：App 轮询语音频道在线人数（channelId → count，不含用户列表）
 	api.GET("/public/voice/rooms", middleware.RateLimit(120, time.Minute), d.ListPublicVoiceRooms)
@@ -87,9 +111,15 @@ func New(d handler.Deps, auditCol *mongo.Collection, adminUsersCol *mongo.Collec
 		authed.DELETE("/attachments/:id", modOnly, d.DeleteAttachment)
 
 		// 空间管理（Mongo 查 + Delta 封禁/移出/删频道）
+		authed.GET("/discovery/cards", modOnly, d.GetDiscoveryCards)
+		authed.PATCH("/discovery/cards", modOnly, d.UpdateDiscoveryCards)
+		authed.POST("/discovery/images", modOnly, d.UploadDiscoveryImage)
 		authed.GET("/spaces", modOnly, d.ListSpaces)
+		authed.GET("/spaces/:id/public-join", modOnly, d.GetSpacePublicJoin)
+		authed.PATCH("/spaces/:id/public-join", modOnly, d.UpdateSpacePublicJoin)
 		authed.GET("/spaces/:id/members", modOnly, d.ListSpaceMembers)
 		authed.GET("/spaces/:id/channels", modOnly, d.ListSpaceChannels)
+		authed.PATCH("/spaces/:id/channels/order", modOnly, d.MoveSpaceChannelOrder)
 		authed.GET("/spaces/:id/bans", modOnly, d.ListSpaceBans)
 		authed.PUT("/spaces/:id/bans/:uid", modOnly, d.BanSpaceMember)
 		authed.DELETE("/spaces/:id/bans/:uid", modOnly, d.UnbanSpaceMember)
@@ -99,9 +129,25 @@ func New(d handler.Deps, auditCol *mongo.Collection, adminUsersCol *mongo.Collec
 		// 空间头部卡片跳转链接（一个空间一个，后台配置）
 		authed.GET("/spaces/:id/header-link", modOnly, d.GetSpaceHeaderLink)
 		authed.PATCH("/spaces/:id/header-link", modOnly, d.UpdateSpaceHeaderLink)
-		// 空间头图：后台上传 → 待审核 → 通过后写入 Stoat banner
+		// 空间头图：管理员发布，用户投稿由管理员审核
 		authed.GET("/spaces/:id/banner", modOnly, d.GetSpaceBanner)
+		authed.POST("/spaces/:id/banner", modOnly, d.PublishSpaceCover)
+		authed.GET("/spaces/:id/banner/preview/:image", modOnly, d.GetPendingSpaceCover)
 		authed.POST("/spaces/:id/banner/review", modOnly, d.ReviewSpaceBanner)
+
+		// 邀请码配置（后台数字邀请码）：查询 moderator+；写操作在 handler 内仅放行 super
+		authed.GET("/invite-codes", modOnly, d.ListInviteCodes)
+		authed.POST("/invite-codes", modOnly, d.CreateInviteCode)
+		authed.PATCH("/invite-codes/:code", modOnly, d.UpdateInviteCode)
+		authed.POST("/invite-codes/:code/revoke", modOnly, d.RevokeInviteCode)
+		authed.POST("/invite-codes/:code/sync-pause", modOnly, d.SyncInviteCodePause)
+		authed.POST("/invite-codes/:code/sync-owner", modOnly, d.SyncInviteCodeOwner)
+		// 商店项目：一个空间一个项目，配置分类 / 封面 / 介绍 / 上架
+		authed.GET("/store-888", modOnly, d.ListAdmin888Numbers)
+		authed.PATCH("/store-888/:code/price", middleware.RequireRole(model.RoleSuperAdmin), d.Update888Price)
+		authed.GET("/store-projects", modOnly, d.ListStoreProjects)
+		authed.PUT("/store-projects/:serverID", modOnly, d.UpsertStoreProject)
+		authed.DELETE("/store-projects/:serverID", modOnly, d.DeleteStoreProject)
 
 		// 连接精灵链（NFT 融合）：查询 super/moderator；写操作在 handler 内仅放行 super
 		authed.Any("/chain/*proxy", modOnly, d.LinkSpriteProxy)
@@ -146,6 +192,19 @@ func New(d handler.Deps, auditCol *mongo.Collection, adminUsersCol *mongo.Collec
 		authed.DELETE("/voice/rooms/:room", modOnly, d.DeleteVoiceRoom)
 		authed.DELETE("/voice/rooms/:room/participants/:identity", modOnly, d.KickVoiceParticipant)
 		authed.GET("/voice/history", modOnly, d.VoiceRoomHistory)
+	}
+
+	authed.GET("/withdrawals", middleware.RequireRole(model.RoleSuperAdmin), d.ListWithdrawals)
+	authed.POST("/withdrawals/review", middleware.RequireRole(model.RoleSuperAdmin), d.ReviewWithdrawal)
+
+	// 财务管理（只读对账）：仅 super
+	{
+		superOnly := middleware.RequireRole(model.RoleSuperAdmin)
+		authed.GET("/finance/overview", superOnly, d.FinanceOverview)
+		authed.GET("/finance/transactions", superOnly, d.FinanceTransactions)
+		authed.GET("/finance/recharges", superOnly, d.FinanceRecharges)
+		authed.GET("/finance/voice-tips", superOnly, d.FinanceVoiceTips)
+		authed.GET("/finance/wallets", superOnly, d.FinanceWallets)
 	}
 
 	// 后台账号管理：仅 super
@@ -223,7 +282,7 @@ func corsMiddleware(allowed []string) gin.HandlerFunc {
 		if origin != "" && allow[origin] {
 			c.Header("Access-Control-Allow-Origin", origin)
 			c.Header("Access-Control-Allow-Credentials", "true")
-			c.Header("Access-Control-Allow-Headers", "Content-Type, Authorization")
+			c.Header("Access-Control-Allow-Headers", "Content-Type, Authorization, X-Session-Token")
 			c.Header("Access-Control-Allow-Methods", "GET, POST, PUT, PATCH, DELETE, OPTIONS")
 		}
 		if c.Request.Method == http.MethodOptions {

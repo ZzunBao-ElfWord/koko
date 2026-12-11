@@ -3,13 +3,17 @@ package handler
 import (
 	"bytes"
 	"context"
+	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
 	"time"
 
 	"github.com/gin-gonic/gin"
 	"go.mongodb.org/mongo-driver/bson"
+	"go.mongodb.org/mongo-driver/mongo"
 	"go.mongodb.org/mongo-driver/mongo/options"
 )
 
@@ -77,6 +81,55 @@ func (d Deps) ListSpaces(c *gin.Context) {
 	}
 
 	c.JSON(http.StatusOK, gin.H{"items": items, "total": total, "page": page, "page_size": pageSize})
+}
+
+type spacePublicJoin struct {
+	Discoverable bool `bson:"discoverable" json:"discoverable"`
+}
+
+func (d Deps) GetSpacePublicJoin(c *gin.Context) {
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 10*time.Second)
+	defer cancel()
+
+	var state spacePublicJoin
+	err := d.RevoltCol("servers").FindOne(ctx, bson.M{"_id": c.Param("id")},
+		options.FindOne().SetProjection(bson.M{"discoverable": 1})).Decode(&state)
+	if errors.Is(err, mongo.ErrNoDocuments) {
+		c.JSON(http.StatusNotFound, gin.H{"error": "not_found", "message": "空间不存在"})
+		return
+	}
+	if err != nil {
+		d.Log.Error("read space public join failed", "error", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal", "message": "读取公开加入状态失败"})
+		return
+	}
+	c.JSON(http.StatusOK, state)
+}
+
+func (d Deps) UpdateSpacePublicJoin(c *gin.Context) {
+	var request struct {
+		Discoverable *bool `json:"discoverable" binding:"required"`
+	}
+	if err := c.ShouldBindJSON(&request); err != nil {
+		c.JSON(http.StatusBadRequest, gin.H{"error": "bad_request", "message": "请选择是否开启公开加入"})
+		return
+	}
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 10*time.Second)
+	defer cancel()
+
+	enabled := *request.Discoverable
+	result, err := d.RevoltCol("servers").UpdateOne(ctx, bson.M{"_id": c.Param("id")},
+		bson.M{"$set": bson.M{"discoverable": enabled}})
+	if err != nil {
+		d.Log.Error("update space public join failed", "error", err)
+		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal", "message": "更新公开加入状态失败"})
+		return
+	}
+	if result.MatchedCount == 0 {
+		c.JSON(http.StatusNotFound, gin.H{"error": "not_found", "message": "空间不存在"})
+		return
+	}
+	c.JSON(http.StatusOK, spacePublicJoin{Discoverable: enabled})
 }
 
 // ListSpaceMembers GET /api/v1/spaces/:id/members?page=1&page_size=20
@@ -263,6 +316,98 @@ func (d Deps) KickSpaceMember(c *gin.Context) {
 	c.JSON(http.StatusOK, gin.H{"ok": true})
 }
 
+type spaceChannelGroup struct {
+	ID       string   `bson:"id" json:"id"`
+	Title    string   `bson:"title" json:"title"`
+	Channels []string `bson:"channels" json:"channels"`
+}
+
+func (d Deps) spaceChannelGroups(ctx context.Context, id string) ([]spaceChannelGroup, error) {
+	doc := struct {
+		Groups []spaceChannelGroup `bson:"categories"`
+	}{Groups: []spaceChannelGroup{}}
+	err := d.RevoltCol("servers").FindOne(ctx, bson.M{"_id": id},
+		options.FindOne().SetProjection(bson.M{"categories": 1})).Decode(&doc)
+	return doc.Groups, err
+}
+
+func (d Deps) MoveSpaceChannelOrder(c *gin.Context) {
+	var move struct {
+		GroupID    string `json:"group_id"`
+		ID         string `json:"id" binding:"required"`
+		NeighborID string `json:"neighbor_id" binding:"required"`
+		Direction  int    `json:"direction"`
+	}
+	if c.ShouldBindJSON(&move) != nil || (move.Direction != -1 && move.Direction != 1) {
+		c.JSON(http.StatusBadRequest, gin.H{"message": "排序参数无效"})
+		return
+	}
+	ctx, cancel := context.WithTimeout(c.Request.Context(), 10*time.Second)
+	defer cancel()
+	spaceID := c.Param("id")
+	groups, err := d.spaceChannelGroups(ctx, spaceID)
+	if err != nil {
+		d.writeSpaceOrderError(c, err)
+		return
+	}
+
+	groupIndex := slices.IndexFunc(groups, func(group spaceChannelGroup) bool { return group.ID == move.ID })
+	moved := false
+	if move.GroupID == "" {
+		next := groupIndex + move.Direction
+		if groupIndex >= 0 && next >= 0 && next < len(groups) && groups[next].ID == move.NeighborID {
+			groups[groupIndex], groups[next] = groups[next], groups[groupIndex]
+			moved = true
+		}
+	} else {
+		groupIndex = slices.IndexFunc(groups, func(group spaceChannelGroup) bool { return group.ID == move.GroupID })
+		if groupIndex >= 0 {
+			ids := groups[groupIndex].Channels
+			index := slices.Index(ids, move.ID)
+			next := index + move.Direction
+			if index >= 0 && next >= 0 && next < len(ids) && ids[next] == move.NeighborID {
+				ids[index], ids[next] = ids[next], ids[index]
+				moved = true
+			}
+		}
+	}
+	if !moved {
+		c.JSON(http.StatusConflict, gin.H{"message": "顺序已变更，请刷新后再试"})
+		return
+	}
+	// Delta expects an array even when an existing group has no channels.
+	for i := range groups {
+		if groups[i].Channels == nil {
+			groups[i].Channels = []string{}
+		}
+	}
+	body, err := json.Marshal(gin.H{"categories": groups})
+	if err != nil {
+		d.writeSpaceOrderError(c, err)
+		return
+	}
+	resp, err := d.Delta.Forward(ctx, http.MethodPatch, "/servers/"+spaceID, "", body, "application/json")
+	if err != nil {
+		d.Log.Error("save channel order failed", "error", err, "space", spaceID)
+		c.JSON(http.StatusBadGateway, gin.H{"message": "保存频道顺序失败"})
+		return
+	}
+	if resp.StatusCode >= 400 {
+		c.JSON(resp.StatusCode, gin.H{"message": "消息服务拒绝排序，请检查后台账号的频道管理权限"})
+		return
+	}
+	c.Status(http.StatusNoContent)
+}
+
+func (d Deps) writeSpaceOrderError(c *gin.Context, err error) {
+	if errors.Is(err, mongo.ErrNoDocuments) {
+		c.JSON(http.StatusNotFound, gin.H{"message": "空间不存在"})
+		return
+	}
+	d.Log.Error("load channel groups failed", "error", err)
+	c.JSON(http.StatusInternalServerError, gin.H{"message": "读取频道分组失败"})
+}
+
 // ListSpaceChannels GET /api/v1/spaces/:id/channels
 func (d Deps) ListSpaceChannels(c *gin.Context) {
 	serverID := c.Param("id")
@@ -270,9 +415,18 @@ func (d Deps) ListSpaceChannels(c *gin.Context) {
 	ctx, cancel := context.WithTimeout(c.Request.Context(), 10*time.Second)
 	defer cancel()
 
+	groups, err := d.spaceChannelGroups(ctx, serverID)
+	if err != nil {
+		d.writeSpaceOrderError(c, err)
+		return
+	}
+	if groups == nil {
+		groups = []spaceChannelGroup{}
+	}
+
 	cursor, err := d.RevoltCol("channels").Find(ctx,
 		bson.M{"server": serverID},
-		options.Find().SetProjection(bson.M{"name": 1, "channel_type": 1}))
+		options.Find().SetProjection(bson.M{"name": 1, "channel_type": 1, "voice": 1}))
 	if err != nil {
 		d.Log.Error("find channels failed", "error", err)
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "internal", "message": "查询频道失败"})
@@ -281,9 +435,11 @@ func (d Deps) ListSpaceChannels(c *gin.Context) {
 	defer cursor.Close(ctx)
 
 	type channelRow struct {
-		ID   string `bson:"_id" json:"id"`
-		Name string `bson:"name" json:"name"`
-		Type string `bson:"channel_type" json:"type"`
+		ID           string        `bson:"_id" json:"id"`
+		Name         string        `bson:"name" json:"name"`
+		Type         string        `bson:"channel_type" json:"type"`
+		Voice        bson.RawValue `bson:"voice" json:"-"`
+		VoiceCapable bool          `bson:"-" json:"voice_capable"`
 	}
 	items := make([]channelRow, 0)
 	if err := cursor.All(ctx, &items); err != nil {
@@ -291,7 +447,10 @@ func (d Deps) ListSpaceChannels(c *gin.Context) {
 		return
 	}
 
-	c.JSON(http.StatusOK, gin.H{"items": items, "total": len(items)})
+	for i := range items {
+		items[i].VoiceCapable = items[i].Type == "VoiceChannel" || (items[i].Voice.Type != 0 && items[i].Voice.Type != bson.TypeNull)
+	}
+	c.JSON(http.StatusOK, gin.H{"items": items, "total": len(items), "groups": groups})
 }
 
 // DeleteChannel DELETE /api/v1/channels/:cid

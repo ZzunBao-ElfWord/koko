@@ -1,0 +1,18 @@
+--- a/wallet_withdrawals.py
++++ b/wallet_withdrawals.py
+@@ -229,7 +229,8 @@
+     model_config = ConfigDict(extra="forbid")
+     user_id: str = Field(min_length=1, max_length=64)
+     request_id: str = Field(pattern=r"^[a-f0-9]{32}$")
+-    action: Literal["approve", "reject"]
++    action: Literal["approve", "reject", "paid", "failed"]
++    reference: str | None = None
+     operator: str = Field(min_length=1, max_length=128)
+ 
+ 
+@@ -265,4 +266,4 @@
+ async def admin_review(req: ReviewRequest, x_withdrawal_admin_token: str = Header("")):
+     require_admin(x_withdrawal_admin_token)
+     return public_order(await run_in_threadpool(
+-        review, req.user_id, req.request_id, req.action, req.operator))
++        review, req.user_id, req.request_id, req.action, req.operator, req.reference))

@@ -1,0 +1,134 @@
+--- a/wallet_withdrawals.py
++++ b/wallet_withdrawals.py
+@@ -14,6 +14,7 @@
+ 
+ from apple_iap import user_id
+ from push import mdb, rds
++from payout_state import confirmed_result, reserve_transfer
+ 
+ router = APIRouter(prefix="/wallet/withdraw")
+ MIN_CENTS = 1000
+@@ -95,6 +96,7 @@
+     public = {key: order[key] for key in ("request_id", "amount_cents", "status", "created_at")}
+     if order.get("alipay_destination"):
+         public["masked_alipay_account"] = order["alipay_destination"]["masked_account"]
++    public["payout_started"] = bool(order.get("payout"))
+     return public
+ 
+ 
+@@ -161,6 +163,8 @@
+     order = wallet.get("withdrawals", {}).get(request_id)
+     if not order:
+         raise HTTPException(404, "提现申请不存在")
++    if action in {"paid", "failed"} and order.get("payout") and not provider_result:
++        raise HTTPException(409, "该申请已走打款流程，请查询打款结果")
+     if order["status"] == "cancelled":
+         return order
+     amount = order["amount_cents"]
+@@ -180,7 +184,7 @@
+     raise HTTPException(409, "该申请当前不能取消")
+ 
+ 
+-def review(uid, request_id, action, operator, reference=None):
++def review(uid, request_id, action, operator, reference=None, provider_result=False):
+     """Record an operator decision or a confirmed external payout result."""
+     if not re.fullmatch(r"[a-f0-9]{32}", request_id):
+         raise HTTPException(404, "提现申请不存在")
+@@ -235,9 +239,12 @@
+             mutation["$inc"]["withdrawal_paid_cents"] = amount
+         else:
+             mutation["$inc"]["available"] = amount
++    payout_filter = {}
++    if action in {"paid", "failed"}:
++        payout_filter[field + ".payout"] = order["payout"] if provider_result else {"$exists": False}
+     wallet = mdb.wallets.find_one_and_update(
+-        {"_id": uid, "withdrawal_pending": request_id, field + ".status": previous,
+-         "frozen": {"$gte": amount}},
++        {**payout_filter, "_id": uid, "withdrawal_pending": request_id,
++         field + ".status": previous, "frozen": {"$gte": amount}},
+         mutation,
+         return_document=ReturnDocument.AFTER,
+     )
+@@ -282,7 +289,7 @@
+     model_config = ConfigDict(extra="forbid")
+     user_id: str = Field(min_length=1, max_length=64)
+     request_id: str = Field(pattern=r"^[a-f0-9]{32}$")
+-    action: Literal["approve", "reject", "paid", "failed"]
++    action: Literal["approve", "reject", "paid", "failed", "start_payout", "query_payout"]
+     reference: str | None = None
+     operator: str = Field(min_length=1, max_length=128)
+ 
+@@ -304,7 +311,7 @@
+     ]
+     rows = list(mdb.wallets.aggregate(pipeline))
+     return {"items": [{"user_id": row["_id"], **public_order(row["orders"]["v"])}
+-                      for row in rows[:50]], "has_more": len(rows) > 50}
++                      for row in rows[:50]], "has_more": len(rows) > 50, "mock_payout_enabled": mock_payout_enabled()}
+ 
+ 
+ @admin_router.get("")
+@@ -315,8 +322,64 @@
+     return await run_in_threadpool(review_queue, page)
+ 
+ 
++def mock_payout_enabled():
++    return (
++        os.getenv("KOKO_DEPLOYMENT_ENV") == "isolated-test"
++        and os.getenv("WALLET_WITHDRAWAL_PAYOUT_MODE") == "mock"
++    )
++
++
++def process_mock_payout(req):
++    if not mock_payout_enabled():
++        raise HTTPException(503, "模拟打款仅在隔离测试环境开放")
++    if req.reference:
++        raise HTTPException(400, "模拟打款无需填写人工凭证")
++    uid = req.user_id
++    request_id = req.request_id
++    wallet = mdb.wallets.find_one({"_id": uid}) or {}
++    order = wallet.get("withdrawals", {}).get(request_id)
++    if not order:
++        raise HTTPException(404, "提现申请不存在")
++    if order["status"] in {"paid", "failed"} and order.get("payout"):
++        return order
++    if order["status"] != "approved":
++        raise HTTPException(409, "仅可处理已审核通过的申请")
++
++    payout = order.get("payout")
++    if req.action == "start_payout":
++        destination = order.get("alipay_destination")
++        if not destination or not verified(uid) or wallet.get("apple_refund_debt", 0):
++            raise HTTPException(409, "请核对收款账号、实名认证和退款欠款")
++        try:
++            reserve_transfer(
++                mdb.wallets, user_id=uid, request_id=request_id,
++                destination_id=destination["masked_account"], operator=req.operator,
++            )
++        except ValueError:
++            raise HTTPException(409, "申请状态已变化，请刷新后重试") from None
++        latest = (mdb.wallets.find_one({"_id": uid}) or {}).get("withdrawals", {})
++        return latest[request_id]
++
++    if not payout:
++        raise HTTPException(409, "请先发起模拟打款")
++    scenario = os.getenv("WALLET_WITHDRAWAL_MOCK_RESULT", "pending")
++    if scenario == "timeout":
++        raise HTTPException(504, "查询超时，申请金额继续冻结")
++    result = {
++        "out_biz_no": payout["merchant_order"],
++        "status": {"success": "SUCCESS", "failure": "FAIL"}.get(scenario),
++    }
++    action = confirmed_result(payout, result)
++    if action is None:
++        return order
++    return review(uid, request_id, action, req.operator, payout["merchant_order"],
++                  provider_result=True)
++
++
+ @admin_router.post("/review")
+ async def admin_review(req: ReviewRequest, x_withdrawal_admin_token: str = Header("")):
+     require_admin(x_withdrawal_admin_token)
++    if req.action in {"start_payout", "query_payout"}:
++        return public_order(await run_in_threadpool(process_mock_payout, req))
+     return public_order(await run_in_threadpool(
+         review, req.user_id, req.request_id, req.action, req.operator, req.reference))

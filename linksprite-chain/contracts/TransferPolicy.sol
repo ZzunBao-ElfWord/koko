@@ -12,6 +12,8 @@ pragma solidity ^0.8.20;
  */
 contract TransferPolicy {
     address public platform;
+    // 被授权记录转赠的 NFT 合约地址；部署 LinkSpriteNFT 后由 platform 绑定
+    address public nftContract;
 
     // 转赠冷却期：180天
     uint256 public constant TRANSFER_COOLDOWN = 180 days;
@@ -24,9 +26,16 @@ contract TransferPolicy {
     mapping(address => mapping(uint256 => uint256)) public monthlyTransferCount;
 
     event TransferPolicyUpdated(uint256 cooldown, uint256 maxPerMonth);
+    event NFTContractBound(address indexed nftContract);
 
     modifier onlyPlatform() {
         require(msg.sender == platform, unicode"仅平台管理员可操作");
+        _;
+    }
+
+    // 记录转赠只能由平台管理员或已绑定的 NFT 合约触发，防止任意地址刷计数
+    modifier onlyPlatformOrNFT() {
+        require(msg.sender == platform || msg.sender == nftContract, unicode"仅平台或NFT合约可操作");
         _;
     }
 
@@ -60,10 +69,35 @@ contract TransferPolicy {
     }
 
     /**
-     * @notice 记录转赠行为（NFT合约转账成功后调用）
+     * @notice 绑定可调用记录接口的 NFT 合约（部署 LinkSpriteNFT 后由平台执行）
+     * @param _nft NFT 合约地址
+     */
+    function setNFTContract(address _nft) external onlyPlatform {
+        require(_nft != address(0), unicode"NFT合约地址不能为空");
+        nftContract = _nft;
+        emit NFTContractBound(_nft);
+    }
+
+    /**
+     * @notice 记录转赠行为（平台或已绑定的 NFT 合约在转账成功后调用）
      * @param from 转出地址
      */
-    function recordTransfer(address from) external onlyPlatform {
+    function recordTransfer(address from) external onlyPlatformOrNFT {
+        _recordTransfer(from);
+    }
+
+    /**
+     * @notice 记录转赠双方：转出方计冷却与月频次，接收方进入冷却期
+     * @dev 接收方 180 天内不能再次转出；月频次只约束实际转出行为
+     */
+    function recordTransferPair(address from, address to) external onlyPlatformOrNFT {
+        _recordTransfer(from);
+        if (to != address(0) && to != from) {
+            lastTransferTime[to] = block.timestamp;
+        }
+    }
+
+    function _recordTransfer(address from) internal {
         lastTransferTime[from] = block.timestamp;
         uint256 month = block.timestamp / 30 days;
         monthlyTransferCount[from][month]++;

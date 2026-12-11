@@ -1,0 +1,23 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="referrer" content="no-referrer">
+  <title>KOKO 空空账号授权</title>
+</head>
+<body>
+  <main>
+    <h1>KOKO 空空账号授权</h1>
+    <p>授权链接无效或无法打开。请返回原应用重新发起登录。</p>
+  </main>
+  <script>
+    const ticket = new URLSearchParams(window.location.search).get('request_id');
+    if (ticket && /^[A-Za-z0-9_-]{43}$/.test(ticket)) {
+      const target = new URL('/webapp/', window.location.origin);
+      target.searchParams.set('request_id', ticket);
+      window.location.replace(target);
+    }
+  </script>
+</body>
+</html>

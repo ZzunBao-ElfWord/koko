@@ -1,0 +1,77 @@
+--- a/push.py
++++ b/push.py
+@@ -15,6 +15,7 @@
+ JPUSH_APNS_PRODUCTION 默认 true；TestFlight/App Store 保持 true，Xcode Debug 真机测试改为 false。
+ """
+ import base64
++import hashlib
+ import json
+ import os
+ import time
+@@ -63,6 +64,7 @@
+ 
+ 
+ class HeartbeatReq(BaseModel):
++    foreground: Optional[bool] = None
+     sound: Optional[bool] = None  # 客户端通知声音开关；缺省不改偏好
+ 
+ 
+@@ -74,7 +76,20 @@
+     if not x_session_token:
+         raise HTTPException(401, "缺少会话凭证")
+     uid = await _user_id_by_token(x_session_token)
+-    rds.set(f"koko:push:online:{uid}", "1", ex=PUSH_ONLINE_TTL)
++    if req.foreground is None:
++        rds.set(f"koko:push:online:{uid}", "1", ex=PUSH_ONLINE_TTL)
++    else:
++        key = f"koko:push:foreground:{uid}"
++        session_id = hashlib.sha256(x_session_token.encode()).hexdigest()
++        now = time.time()
++        with rds.pipeline(transaction=True) as pipe:
++            pipe.zremrangebyscore(key, "-inf", now)
++            if req.foreground:
++                pipe.zadd(key, {session_id: now + 45})
++                pipe.expire(key, 45)
++            else:
++                pipe.zrem(key, session_id)
++            pipe.execute()
+     if req.sound is not None:
+         # 不带 TTL：这是用户偏好，需长期保留；下次心跳会覆盖更新。
+         rds.set(f"koko:push:sound:{uid}", "1" if req.sound else "0")
+@@ -184,11 +199,6 @@
+     if n > PUSH_RATE_LIMIT:
+         raise HTTPException(429, "推送请求过于频繁")
+ 
+-    # 幂等：同一消息只扇出一次
+-    sent_key = f"koko:push:sent:{req.mid}"
+-    if not rds.set(sent_key, "1", ex=86400, nx=True):
+-        return {"ok": True, "pushed": 0, "skipped": "already_sent"}
+-
+     msg = mdb.messages.find_one({"_id": req.mid})
+     if not msg:
+         raise HTTPException(404, "消息不存在")
+@@ -240,14 +250,22 @@
+     if not recipients:
+         return {"ok": True, "pushed": 0, "skipped": "no_recipients"}
+ 
+-    # 在线过滤：心跳键仍存活（或就是收件人自己）的不推
++    # 同时兼容旧版心跳与新版的按会话前台租约。
++    now = time.time()
+     offline = [
+         u for u in recipients
+-        if u != uid and not rds.get(f"koko:push:online:{u}")
++        if (u != uid
++            and not rds.get(f"koko:push:online:{u}")
++            and not rds.zcount(f"koko:push:foreground:{u}", f"({now}", "+inf"))
+     ]
+     if not offline:
+         return {"ok": True, "pushed": 0, "skipped": "all_online"}
+ 
++    # 幂等：同一消息只扇出一次
++    sent_key = f"koko:push:sent:{req.mid}"
++    if not rds.set(sent_key, "1", ex=86400, nx=True):
++        return {"ok": True, "pushed": 0, "skipped": "already_sent"}
++
+     # 标题/正文：作者名 + 频道前缀（对齐客户端本地通知样式）
+     author = mdb.users.find_one({"_id": uid}, {"username": 1})
+     title = (author or {}).get("username") or "新消息"

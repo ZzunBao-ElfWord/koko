@@ -128,7 +128,8 @@ IP方授权合同 → 授权信息上链 → 校验授权 → 铸造NFT（绑定
 
 - 去币化：无原生代币，平台代付 Gas
 - 实名接入：KYCRegistry 强制实名
-- 无二级市场：TransferPolicy 限制转赠（冷却期+频次）
+- 无二级市场：TransferPolicy 限制转赠（转出方 180 天冷却 + 每月最多 3 次；接收方同样进入 180 天冷却）
+- 转赠记账：`LinkSpriteNFT._transfer()` 成功后调用 `TransferPolicy.recordTransferPair()`，校验与记账同笔交易、失败整笔回滚；部署后须由平台调用 `TransferPolicy.setNFTContract(<LinkSpriteNFT地址>)` 绑定，否则转账会失败
 - 算力词元：定性为生产资料，不可交易、不可兑换
 - 数据本地化：全部节点部署国内
 

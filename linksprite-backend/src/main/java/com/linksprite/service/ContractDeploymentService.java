@@ -35,6 +35,7 @@ import java.util.Map;
  * 6 AIAccountFactory(platform, sctToken)
  * 7 Paymaster(platform, sctToken)
  * 部署后额外执行 SpriteComputeToken.setAIFactory(AIAccountFactory)
+ *                  TransferPolicy.setNFTContract(LinkSpriteNFT)（否则 NFT 转账记录转赠会失败）
  * </pre>
  * BIN 来自 solc 编译产物 classpath:/contracts/*.bin；缺失时明确失败，不模拟部署。
  */
@@ -112,8 +113,9 @@ public class ContractDeploymentService {
         deploy(processor, result, "Paymaster",
                 java.util.Arrays.asList(platform, addr.get("SpriteComputeToken")), addr);
 
-        // 3. 部署后绑定：SCT 注册 AI 账户工厂
+        // 3. 部署后绑定：SCT 注册 AI 账户工厂；TransferPolicy 绑定 NFT 合约
         bindSctFactory(processor, addr, result);
+        bindTransferPolicyNFT(processor, addr, result);
 
         // 4. 生成可直接粘贴的配置片段
         result.setConfigSnippet(buildConfigSnippet(addr));
@@ -195,6 +197,44 @@ public class ContractDeploymentService {
         } catch (Exception e) {
             log.error("[SCT绑定异常] {}", e.getMessage(), e);
             result.getWiring().add("SpriteComputeToken.setAIFactory(" + factory + ") 异常: " + e.getMessage());
+        }
+    }
+
+    /**
+     * 调用 TransferPolicy.setNFTContract(LinkSpriteNFT)
+     * 未绑定时 NFT 转账里的 recordTransferPair 会因权限校验失败而整笔回滚。
+     */
+    private void bindTransferPolicyNFT(AssembleTransactionProcessor processor,
+                                       Map<String, String> addr,
+                                       ContractDeploymentResult result) {
+        String policy = addr.get("TransferPolicy");
+        String nft = addr.get("LinkSpriteNFT");
+        if (policy == null || nft == null) {
+            result.getWiring().add("TransferPolicy.setNFTContract 未完成: 合约地址缺失");
+            return;
+        }
+        try {
+            TransactionResponse resp = processor.sendTransactionAndGetResponse(
+                    policy, ContractAbis.getAbi("TransferPolicy"),
+                    "setNFTContract", Collections.singletonList(nft));
+            TransactionReceipt receipt = resp.getTransactionReceipt();
+            if (receipt == null || !receipt.isStatusOK()) {
+                String detail = receipt == null
+                        ? "receipt=null, returnCode=" + resp.getReturnCode()
+                        + ", returnMessage=" + resp.getReturnMessage()
+                        : "status=" + receipt.getStatus()
+                        + ", message=" + receipt.getMessage()
+                        + ", output=" + receipt.getOutput();
+                log.error("[TransferPolicy绑定失败详情] {}", detail);
+                result.getWiring().add("TransferPolicy.setNFTContract(" + nft + ") 未完成: " + detail);
+                return;
+            }
+            result.getWiring().add("TransferPolicy.setNFTContract(" + nft + ") => tx "
+                    + receipt.getTransactionHash());
+            log.info("TransferPolicy 已绑定 NFT 合约: {}", nft);
+        } catch (Exception e) {
+            log.error("[TransferPolicy绑定异常] {}", e.getMessage(), e);
+            result.getWiring().add("TransferPolicy.setNFTContract(" + nft + ") 异常: " + e.getMessage());
         }
     }
 

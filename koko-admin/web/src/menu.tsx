@@ -5,10 +5,16 @@ import Reports from './pages/Reports';
 import Users from './pages/Users';
 import Messages from './pages/Messages';
 import Spaces from './pages/Spaces';
+import InviteCodes from './pages/InviteCodes';
+import StoreProjects from './pages/StoreProjects';
+import Store888Inventory from './pages/Store888Inventory';
+import DiscoveryCards from './pages/DiscoveryCards';
 import Media from './pages/Media';
 import BannedWords from './pages/BannedWords';
 import Announcements from './pages/Announcements';
 import VoiceRooms from './pages/VoiceRooms';
+import Withdrawals from './pages/Withdrawals';
+import Finance from './pages/Finance';
 import ChainStatus from './pages/chain/ChainStatus';
 import ChainAuth from './pages/chain/ChainAuth';
 import ChainNft from './pages/chain/ChainNft';
@@ -45,6 +51,20 @@ export const menuItems: MenuItem[] = [
     element: <Dashboard />,
   },
   {
+    path: '/withdrawals',
+    label: '提现审核',
+    glyph: '💳',
+    roles: ['super_admin'],
+    element: <Withdrawals />,
+  },
+  {
+    path: '/finance',
+    label: '财务管理',
+    glyph: '💰',
+    roles: ['super_admin'],
+    element: <Finance />,
+  },
+  {
     path: '/reports',
     label: '举报队列',
     glyph: '🚨',
@@ -66,11 +86,39 @@ export const menuItems: MenuItem[] = [
     element: <Messages />,
   },
   {
+    path: '/discovery',
+    label: '发现页管理',
+    glyph: '🧭',
+    roles: mods,
+    element: <DiscoveryCards />,
+  },
+  {
     path: '/spaces',
     label: '空间管理',
     glyph: '🏠',
     roles: mods,
     element: <Spaces />,
+  },
+  {
+    path: '/invite-codes',
+    label: '邀请码配置',
+    glyph: '#️⃣',
+    roles: mods,
+    element: <InviteCodes />,
+  },
+  {
+    path: '/store-projects',
+    label: '商店项目',
+    glyph: '🏷️',
+    roles: mods,
+    element: <StoreProjects />,
+  },
+  {
+    path: '/store-888',
+    label: '888 靓号库存',
+    glyph: '💰',
+    roles: mods,
+    element: <Store888Inventory />,
   },
   {
     path: '/media',

@@ -1,0 +1,329 @@
+--- a/wallet_withdrawals.py
++++ b/wallet_withdrawals.py
+@@ -1,18 +1,23 @@
+ """Production-only withdrawal requests and atomic wallet reservations."""
+ import hmac
++import json
+ import os
+ import re
+ import time
+ from typing import Literal
+ 
++from cryptography.fernet import Fernet, InvalidToken
+ from fastapi import APIRouter, Header, HTTPException
+ from fastapi.concurrency import run_in_threadpool
+ from pydantic import BaseModel, ConfigDict, Field
+ from pymongo import ReturnDocument
+ from pymongo.errors import DuplicateKeyError
+ 
++from alipay_gateway import AlipayGateway, UnconfirmedPayout
++from alipay_transfer import QUERY, TRANSFER, query_payload, transfer_payload
+ from apple_iap import user_id
+ from push import mdb, rds
++from payout_state import confirmed_result, reserve_transfer
+ 
+ router = APIRouter(prefix="/wallet/withdraw")
+ MIN_CENTS = 1000
+@@ -54,10 +59,51 @@
+     return max(0, min(wallet.get("available", 0), earned))
+ 
+ 
++def requires_alipay_account():
++    return os.getenv("WALLET_WITHDRAWAL_REQUIRE_ALIPAY", "false").lower() == "true"
++
++
++class AlipayAccountRequest(BaseModel):
++    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
++    account: str = Field(min_length=5, max_length=128)
++
++
++def bind_alipay_account(uid, account):
++    if not enabled() or not requires_alipay_account():
++        raise HTTPException(503, "支付宝收款账号绑定暂未开放")
++    if not verified(uid):
++        raise HTTPException(403, "请先完成实名认证")
++    if not re.fullmatch(r"1[0-9]{10}|[^\s@]+@[^\s@]+\.[^\s@]+", account):
++        raise HTTPException(422, "请输入有效的支付宝手机号或邮箱")
++    try:
++        cipher = Fernet(os.environ["WALLET_WITHDRAWAL_ACCOUNT_KEY"].encode())
++    except (KeyError, ValueError):
++        raise HTTPException(503, "收款账号服务暂不可用") from None
++    masked = f"{account[:3]}****{account[-4:]}" if account.isascii() and account.isdigit() else f"{account[0]}***@***"
++    mdb.wallets.update_one(
++        {"_id": uid},
++        {"$setOnInsert": {"available": 0, "frozen": 0, "kcoin": 0,
++                          "total_income": 0, "updated_at": time.time()},
++         "$set": {"withdrawal_alipay": {
++            "encrypted_account": cipher.encrypt(account.encode()).decode(),
++            "masked_account": masked,
++        }}},
++        upsert=True,
++    )
++    return {"masked_alipay_account": masked}
++
++
+ def public_order(order):
+     if order is None:
+         return None
+-    return {key: order[key] for key in ("request_id", "amount_cents", "status", "created_at")}
++    public = {key: order[key] for key in ("request_id", "amount_cents", "status", "created_at")}
++    if order.get("alipay_destination"):
++        public["masked_alipay_account"] = order["alipay_destination"]["masked_account"]
++    public["payout_started"] = bool(order.get("payout"))
++    public["alipay_recipient_verified"] = bool(
++        (order.get("alipay_destination") or {}).get("encrypted_verified_name")
++    )
++    return public
+ 
+ 
+ def get_status(uid):
+@@ -65,6 +111,8 @@
+     pending = wallet.get("withdrawal_pending")
+     orders = wallet.get("withdrawals", {})
+     return {"enabled": enabled(), "verified": verified(uid),
++            "requires_alipay_account": requires_alipay_account(),
++            "masked_alipay_account": wallet.get("withdrawal_alipay", {}).get("masked_account"),
+             "available_cents": available(uid, wallet) if enabled() else 0,
+             "min_cents": MIN_CENTS, "max_cents": MAX_CENTS,
+             "pending": public_order(orders.get(pending)),
+@@ -91,8 +139,15 @@
+     field = "withdrawals." + req.request_id
+     order = {"request_id": req.request_id, "amount_cents": req.amount_cents,
+              "status": "pending", "created_at": int(time.time())}
++    destination = wallet.get("withdrawal_alipay")
++    if requires_alipay_account() and not destination:
++        raise HTTPException(409, "请先绑定支付宝收款账号")
++    destination_filter = {}
++    if destination:
++        order["alipay_destination"] = destination
++        destination_filter["withdrawal_alipay"] = destination
+     result = mdb.wallets.find_one_and_update(
+-        {"_id": uid, "withdrawal_pending": None, field: {"$exists": False},
++        {**destination_filter, "_id": uid, "withdrawal_pending": None, field: {"$exists": False},
+          "available": {"$gte": req.amount_cents},
+          "withdrawal_paid_cents": wallet.get("withdrawal_paid_cents"),
+          "$or": [{"apple_refund_debt": 0}, {"apple_refund_debt": {"$exists": False}}]},
+@@ -133,7 +188,7 @@
+     raise HTTPException(409, "该申请当前不能取消")
+ 
+ 
+-def review(uid, request_id, action, operator, reference=None):
++def review(uid, request_id, action, operator, reference=None, provider_result=False):
+     """Record an operator decision or a confirmed external payout result."""
+     if not re.fullmatch(r"[a-f0-9]{32}", request_id):
+         raise HTTPException(404, "提现申请不存在")
+@@ -157,6 +212,8 @@
+     order = wallet.get("withdrawals", {}).get(request_id)
+     if not order:
+         raise HTTPException(404, "提现申请不存在")
++    if action in {"paid", "failed"} and order.get("payout") and not provider_result:
++        raise HTTPException(409, "该申请已走打款流程，请查询打款结果")
+     if order["status"] == status and order.get("payout_reference") == reference:
+         return order
+     if order["status"] != previous:
+@@ -188,9 +245,12 @@
+             mutation["$inc"]["withdrawal_paid_cents"] = amount
+         else:
+             mutation["$inc"]["available"] = amount
++    payout_filter = {}
++    if action in {"paid", "failed"}:
++        payout_filter[field + ".payout"] = order["payout"] if provider_result else {"$exists": False}
+     wallet = mdb.wallets.find_one_and_update(
+-        {"_id": uid, "withdrawal_pending": request_id, field + ".status": previous,
+-         "frozen": {"$gte": amount}},
++        {**payout_filter, "_id": uid, "withdrawal_pending": request_id,
++         field + ".status": previous, "frozen": {"$gte": amount}},
+         mutation,
+         return_document=ReturnDocument.AFTER,
+     )
+@@ -208,6 +268,12 @@
+     return await run_in_threadpool(get_status, uid)
+ 
+ 
++@router.put("/alipay-account")
++async def bind_account(req: AlipayAccountRequest, x_session_token: str = Header("")):
++    uid = await user_id(x_session_token)
++    return await run_in_threadpool(bind_alipay_account, uid, req.account)
++
++
+ @router.post("")
+ async def create(req: WithdrawalRequest, x_session_token: str = Header("")):
+     uid = await user_id(x_session_token)
+@@ -229,7 +295,8 @@
+     model_config = ConfigDict(extra="forbid")
+     user_id: str = Field(min_length=1, max_length=64)
+     request_id: str = Field(pattern=r"^[a-f0-9]{32}$")
+-    action: Literal["approve", "reject"]
++    action: Literal["approve", "reject", "paid", "failed", "start_payout", "query_payout"]
++    reference: str | None = None
+     operator: str = Field(min_length=1, max_length=128)
+ 
+ 
+@@ -250,7 +317,8 @@
+     ]
+     rows = list(mdb.wallets.aggregate(pipeline))
+     return {"items": [{"user_id": row["_id"], **public_order(row["orders"]["v"])}
+-                      for row in rows[:50]], "has_more": len(rows) > 50}
++                      for row in rows[:50]], "has_more": len(rows) > 50, "mock_payout_enabled": mock_payout_enabled(),
++            "alipay_payout_enabled": alipay_payout_enabled()}
+ 
+ 
+ @admin_router.get("")
+@@ -259,10 +327,156 @@
+     if page < 1 or page > 1000:
+         raise HTTPException(400, "页码无效")
+     return await run_in_threadpool(review_queue, page)
++
++
++def mock_payout_enabled():
++    return (
++        os.getenv("KOKO_DEPLOYMENT_ENV") == "isolated-test"
++        and os.getenv("WALLET_WITHDRAWAL_PAYOUT_MODE") == "mock"
++    )
++
++
++def process_mock_payout(req):
++    if not mock_payout_enabled():
++        raise HTTPException(503, "模拟打款仅在隔离测试环境开放")
++    if req.reference:
++        raise HTTPException(400, "模拟打款无需填写人工凭证")
++    uid = req.user_id
++    request_id = req.request_id
++    wallet = mdb.wallets.find_one({"_id": uid}) or {}
++    order = wallet.get("withdrawals", {}).get(request_id)
++    if not order:
++        raise HTTPException(404, "提现申请不存在")
++    if order["status"] in {"paid", "failed"} and order.get("payout"):
++        return order
++    if order["status"] != "approved":
++        raise HTTPException(409, "仅可处理已审核通过的申请")
++
++    payout = order.get("payout")
++    if payout and payout.get("provider") == "alipay":
++        raise HTTPException(409, "正式打款单不得走模拟流程")
++    if req.action == "start_payout":
++        destination = order.get("alipay_destination")
++        if not destination or not verified(uid) or wallet.get("apple_refund_debt", 0):
++            raise HTTPException(409, "请核对收款账号、实名认证和退款欠款")
++        try:
++            reserve_transfer(
++                mdb.wallets, user_id=uid, request_id=request_id,
++                destination_id=destination["masked_account"], operator=req.operator,
++            )
++        except ValueError:
++            raise HTTPException(409, "申请状态已变化，请刷新后重试") from None
++        latest = (mdb.wallets.find_one({"_id": uid}) or {}).get("withdrawals", {})
++        return latest[request_id]
+ 
++    if not payout:
++        raise HTTPException(409, "请先发起模拟打款")
++    scenario = os.getenv("WALLET_WITHDRAWAL_MOCK_RESULT", "pending")
++    if scenario == "timeout":
++        raise HTTPException(504, "查询超时，申请金额继续冻结")
++    result = {
++        "out_biz_no": payout["merchant_order"],
++        "status": {"success": "SUCCESS", "failure": "FAIL"}.get(scenario),
++    }
++    action = confirmed_result(payout, result)
++    if action is None:
++        return order
++    return review(uid, request_id, action, req.operator, payout["merchant_order"],
++                  provider_result=True)
+ 
++
++ALIPAY_SETTINGS = (
++    "APP_ID", "PRIVATE_KEY_PATH", "APP_CERT_PATH", "ALIPAY_CERT_PATH",
++    "APP_CERT_SN", "ROOT_CERT_SN", "PRODUCT_CODE", "BIZ_SCENE", "SCENE_FIELDS",
++)
++
++
++def alipay_payout_enabled():
++    return (
++        enabled() and requires_alipay_account()
++        and os.getenv("WALLET_WITHDRAWAL_PAYOUT_MODE") == "alipay"
++        and all(os.getenv("WALLET_PAYOUT_ALIPAY_" + key) for key in ALIPAY_SETTINGS)
++    )
++
++
++def process_alipay_payout(req):
++    if not alipay_payout_enabled():
++        raise HTTPException(503, "支付宝打款配置尚未就绪")
++    if req.reference:
++        raise HTTPException(400, "支付宝打款无需填写人工凭证")
++
++    uid, request_id = req.user_id, req.request_id
++    wallet = mdb.wallets.find_one({"_id": uid}) or {}
++    order = wallet.get("withdrawals", {}).get(request_id)
++    if not order:
++        raise HTTPException(404, "提现申请不存在")
++    payout = order.get("payout")
++    if payout and payout.get("provider") != "alipay":
++        raise HTTPException(409, "该申请已有其他渠道的打款记录")
++    if payout and order["status"] in {"paid", "failed"}:
++        return order
++    if order["status"] != "approved":
++        raise HTTPException(409, "仅可处理已审核通过的申请")
++    if req.action == "query_payout" and not payout:
++        raise HTTPException(409, "请先发起支付宝打款")
++
++    settings = {key: os.environ["WALLET_PAYOUT_ALIPAY_" + key] for key in ALIPAY_SETTINGS}
++    try:
++        gateway = AlipayGateway(**{key.lower(): settings[key] for key in ALIPAY_SETTINGS[:6]})
++        scene_fields = json.loads(settings["SCENE_FIELDS"])
++        if not isinstance(scene_fields, dict):
++            raise ValueError("Invalid report fields")
++    except (OSError, ValueError):
++        raise HTTPException(503, "支付宝证书或转账场景配置无效") from None
++
++    if payout:
++        if payout["app_id"] != settings["APP_ID"]:
++            raise HTTPException(409, "当前支付宝应用和打款单不一致")
++        method = QUERY
++        payload = query_payload(payout["merchant_order"], **payout["query_options"])
++    else:
++        destination = order.get("alipay_destination") or {}
++        if (not verified(uid) or wallet.get("apple_refund_debt", 0)
++                or not destination.get("encrypted_verified_name")):
++            raise HTTPException(409, "请先完成收款账户的实名核对")
++        try:
++            cipher = Fernet(os.environ["WALLET_WITHDRAWAL_ACCOUNT_KEY"].encode())
++            account = cipher.decrypt(destination["encrypted_account"]).decode()
++            legal_name = cipher.decrypt(destination["encrypted_verified_name"]).decode()
++            query_options = {"product_code": settings["PRODUCT_CODE"], "biz_scene": settings["BIZ_SCENE"]}
++            transfer_payload(
++                {"merchant_order": "validation", "amount_cents": order["amount_cents"]},
++                **query_options, account=account, legal_name=legal_name, scene_fields=scene_fields,
++            )
++            payout, created = reserve_transfer(
++                mdb.wallets, user_id=uid, request_id=request_id,
++                destination_id=destination["masked_account"], operator=req.operator,
++                provider_details={"provider": "alipay", "app_id": settings["APP_ID"],
++                                  "query_options": query_options},
++            )
++            if not created:
++                raise HTTPException(409, "已存在打款记录，请查询结果")
++            method = TRANSFER
++            payload = transfer_payload(payout, **query_options, account=account,
++                                       legal_name=legal_name, scene_fields=scene_fields)
++        except (KeyError, ValueError, InvalidToken):
++            raise HTTPException(409, "收款资料或转账参数待核对") from None
++    try:
++        result = gateway.call(method, payload)
++    except UnconfirmedPayout:
++        raise HTTPException(502, "支付宝结果暂未确认，金额仍冻结，请查询结果") from None
++    action = confirmed_result(payout, result)
++    if action is not None:
++        return review(uid, request_id, action, req.operator,
++                      payout["merchant_order"], provider_result=True)
++    return (mdb.wallets.find_one({"_id": uid}) or {})["withdrawals"][request_id]
++
++
+ @admin_router.post("/review")
+ async def admin_review(req: ReviewRequest, x_withdrawal_admin_token: str = Header("")):
+     require_admin(x_withdrawal_admin_token)
++    if req.action in {"start_payout", "query_payout"}:
++        handler = process_mock_payout if mock_payout_enabled() else process_alipay_payout
++        return public_order(await run_in_threadpool(handler, req))
+     return public_order(await run_in_threadpool(
+-        review, req.user_id, req.request_id, req.action, req.operator))
++        review, req.user_id, req.request_id, req.action, req.operator, req.reference))

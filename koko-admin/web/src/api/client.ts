@@ -228,10 +228,23 @@ export async function login(username: string, password: Promise<string> | string
 
 export const fetchMe = async (): Promise<Me> => (await api.get<Me>('/auth/me')).data;
 
+interface SpacePublicJoin {
+  discoverable: boolean;
+}
+
+export async function fetchSpacePublicJoin(spaceId: string): Promise<SpacePublicJoin> {
+  return (await api.get<SpacePublicJoin>(`/spaces/${spaceId}/public-join`)).data;
+}
+
+export async function updateSpacePublicJoin(spaceId: string, discoverable: boolean): Promise<SpacePublicJoin> {
+  return (await api.patch<SpacePublicJoin>(`/spaces/${spaceId}/public-join`, { discoverable })).data;
+}
+
 // ===== 空间头部卡片跳转链接（一个空间一个） =====
 
 export interface SpaceHeaderLink {
   header_link: string;
+  discovery_image?: string;
 }
 
 export async function fetchSpaceHeaderLink(spaceId: string): Promise<SpaceHeaderLink> {
@@ -239,8 +252,8 @@ export async function fetchSpaceHeaderLink(spaceId: string): Promise<SpaceHeader
   return data;
 }
 
-export function updateSpaceHeaderLink(spaceId: string, headerLink: string) {
-  return api.patch(`/spaces/${spaceId}/header-link`, { header_link: headerLink });
+export function updateSpaceHeaderLink(spaceId: string, changes: Partial<SpaceHeaderLink>) {
+  return api.patch(`/spaces/${spaceId}/header-link`, changes);
 }
 
 // ===== 空间头图：后台上传，审核通过后写入 Stoat banner =====
@@ -264,8 +277,30 @@ export interface SpaceBanner {
   pending: SpaceBannerInfo | null;
 }
 
+export interface SpaceChannelOrderMove {
+  group_id?: string;
+  id: string;
+  neighbor_id: string;
+  direction: -1 | 1;
+}
+
+export async function moveSpaceChannelOrder(spaceId: string, move: SpaceChannelOrderMove): Promise<void> {
+  await api.patch(`/spaces/${spaceId}/channels/order`, move);
+}
+
 export async function fetchSpaceBanner(spaceId: string): Promise<SpaceBanner> {
   const { data } = await api.get<SpaceBanner>(`/spaces/${spaceId}/banner`);
+  return data;
+}
+
+export async function publishSpaceBanner(spaceId: string, file: File): Promise<void> {
+  const form = new FormData();
+  form.set('file', file);
+  await api.post(`/spaces/${spaceId}/banner`, form);
+}
+
+export async function fetchPendingSpaceBanner(spaceId: string, id: string): Promise<Blob> {
+  const { data } = await api.get<Blob>(`/spaces/${spaceId}/banner/preview/${id}`, { responseType: 'blob' });
   return data;
 }
 
@@ -638,6 +673,170 @@ export const chainApi = {
   },
 };
 
+// ===== 邀请码配置（数字邀请码 + 内部凭证；对外不出现 NFT 字样） =====
+
+export interface InviteCodeRow {
+  id: string;
+  code: string;
+  server_id: string;
+  server_name: string;
+  partner_name: string;
+  status: string;
+  max_uses: number;
+  used_count: number;
+  expires_at_ms: number;
+  transfer_enabled: boolean;
+  chain_ready: boolean;
+  pause_pending?: boolean;
+  title: string;
+  cover_url: string;
+  category?: InviteCategory;
+  allocation?: InviteAllocation;
+  allocation_name?: string;
+  price_cents?: number;
+  sold?: boolean;
+  sold_at_ms?: number;
+  created_at: string;
+  updated_at: string;
+  // 仅 super_admin 可见
+  stoat_code?: string;
+  auth_id?: string;
+  chain_address?: string;
+  owner_address?: string;
+  token_id?: string;
+  tx_hash?: string;
+  paused?: boolean;
+}
+
+/// 商店分类：官方产品 / 社区产品 / 主播产品（以「项目=空间」为配置层级）
+export type InviteCategory = 'official' | 'community' | 'anchor';
+
+/// 获取方式：空投给主播 / 商店售卖
+export type InviteAllocation = 'airdrop' | 'sale';
+
+/// 商店项目 = 一个空间靓号项目
+export interface StoreProjectRow {
+  server_id: string;
+  server_name: string;
+  name: string;
+  description: string;
+  cover_url: string;
+  category: InviteCategory;
+  category_name: string;
+  listed: boolean;
+  sort: number;
+  item_count: number;
+  available_count: number;
+  sale_count: number;
+  airdrop_count: number;
+  total_used: number;
+  configured: boolean;
+}
+
+export interface InviteCodeCreate {
+  code: string;
+  server_id: string;
+  channel_id?: string;
+  auth_id: string;
+  chain_address: string;
+  koko_user_id?: string;
+  partner_name?: string;
+  title?: string;
+  cover_url?: string;
+  max_uses?: number;
+  expires_at_ms?: number;
+  category?: InviteCategory;
+  allocation?: InviteAllocation;
+  price_cents?: number;
+}
+
+export interface InviteCodeUpdate {
+  title?: string;
+  cover_url?: string;
+  partner_name?: string;
+  max_uses?: number;
+  expires_at_ms?: number;
+  transfer_enabled?: boolean;
+  category?: InviteCategory;
+  allocation?: InviteAllocation;
+  price_cents?: number;
+}
+
+export async function fetchInviteCodes(q: string, status: string, page: number): Promise<Page<InviteCodeRow>> {
+  const { data } = await api.get<Page<InviteCodeRow>>('/invite-codes', {
+    params: { q, status, page, page_size: 20 },
+  });
+  return data;
+}
+
+export function createInviteCode(body: InviteCodeCreate) {
+  return api.post('/invite-codes', body);
+}
+
+export function updateInviteCode(code: string, body: InviteCodeUpdate) {
+  return api.patch(`/invite-codes/${code}`, body);
+}
+
+export interface Store888Row {
+  code: string;
+  price: number;
+  sold: boolean;
+}
+
+export async function fetchStore888(query: string, offset: number) {
+  const { data } = await api.get<{ items: Store888Row[]; next_offset: number; has_more: boolean }>('/store-888', {
+    params: { q: query, offset },
+  });
+  return data;
+}
+
+export function updateStore888Price(code: string, price: number, expectedPrice: number) {
+  return api.patch(`/store-888/${encodeURIComponent(code)}/price`, { price, expected_price: expectedPrice });
+}
+
+export async function fetchStoreProjects(): Promise<StoreProjectRow[]> {
+  const { data } = await api.get<{ items: StoreProjectRow[] }>('/store-projects');
+  return data.items ?? [];
+}
+
+export function saveStoreProject(
+  serverId: string,
+  body: {
+    name: string;
+    description?: string;
+    cover_url?: string;
+    category: InviteCategory;
+    listed: boolean;
+    sort: number;
+  },
+) {
+  return api.put(`/store-projects/${encodeURIComponent(serverId)}`, body);
+}
+
+export function deleteStoreProject(serverId: string) {
+  return api.delete(`/store-projects/${encodeURIComponent(serverId)}`);
+}
+
+export function revokeInviteCode(code: string) {
+  return api.post(`/invite-codes/${code}/revoke`);
+}
+
+// 链上冻结状态与业务状态不一致时手动重试（仅 super_admin）
+export function syncInviteCodePause(code: string) {
+  return api.post(`/invite-codes/${code}/sync-pause`);
+}
+
+// 从链上拉取当前持有人写回业务库（仅 super_admin）
+export function syncInviteCodeOwner(code: string) {
+  return api.post(`/invite-codes/${code}/sync-owner`);
+}
+
+// 可用的 B2B 授权（创建邀请码时选择合作授权）
+export async function fetchAuthOptions(): Promise<{ authId: string; ipOwner: string; contractNo: string; valid: boolean }[]> {
+  const res = await chainApi.get<{ authId: string; ipOwner: string; contractNo: string; valid: boolean }[]>('auth/list');
+  return res.code === 200 && Array.isArray(res.data) ? res.data : [];
+}
+
 // ===== B 端合作申请（BFF 原生，非链代理） =====
 
 export type B2bStatus = 'pending' | 'contacted' | 'signed' | 'active' | 'rejected';
@@ -665,3 +864,136 @@ export async function updateB2bApplicationStatus(id: string, status: B2bStatus) 
   const { data } = await api.patch(`/b2b/applications/${id}`, { status });
   return data;
 }
+
+export interface WithdrawalRow {
+  user_id: string;
+  request_id: string;
+  amount_cents: number;
+  masked_alipay_account?: string;
+  payout_started?: boolean;
+  alipay_recipient_verified?: boolean;
+  status: string;
+  created_at: number;
+}
+
+export function listWithdrawals(page: number) {
+  return api.get<{ items: WithdrawalRow[]; has_more: boolean; mock_payout_enabled?: boolean; alipay_payout_enabled?: boolean }>('/withdrawals', { params: { page } })
+    .then(({ data }) => data);
+}
+
+export type WithdrawalAction = 'approve' | 'reject' | 'paid' | 'failed' | 'start_payout' | 'query_payout';
+
+export function reviewWithdrawal(row: WithdrawalRow, action: WithdrawalAction, reference?: string) {
+  return api.post('/withdrawals/review', {
+    user_id: row.user_id,
+    request_id: row.request_id,
+    action,
+    ...(reference ? { reference } : {}),
+  });
+}
+
+export interface DiscoveryCard {
+  space_id?: string;
+  icon?: string;
+  title: string;
+  description: string;
+  image: string;
+}
+
+export const fetchDiscoveryCards = async () =>
+  (await api.get<Record<string, DiscoveryCard>>('/discovery/cards')).data;
+
+export const saveDiscoveryCards = async (cards: Record<string, DiscoveryCard | null>) =>
+  (await api.patch<Record<string, DiscoveryCard>>('/discovery/cards', cards)).data;
+
+export async function uploadDiscoveryImage(file: File) {
+  const form = new FormData();
+  form.append('file', file);
+  return (await api.post<{ image: string }>('/discovery/images', form)).data.image;
+}
+
+export async function findDiscoverySpaces(q: string) {
+  return (await api.get<{ items: { id: string; name: string }[] }>('/spaces', {
+    params: { q, page_size: 20 },
+  })).data.items;
+}
+
+// ===== 财务管理（只读对账，仅 super_admin） =====
+
+export type FinanceLedger = 'production' | 'sandbox';
+
+export interface FinanceGroupRow {
+  type?: string;
+  status: string;
+  count: number;
+  amount_cents: number;
+  coins: number;
+}
+
+export interface FinanceOverview {
+  ledger: FinanceLedger;
+  wallets: Partial<Record<'users' | 'kcoin' | 'available' | 'frozen' | 'total_income' | 'apple_refund_debt', number>>;
+  transactions: FinanceGroupRow[];
+  voice_tips: FinanceGroupRow[];
+  recharges: FinanceGroupRow[];
+}
+
+export interface FinanceTxRow {
+  id: string;
+  user_id: string;
+  username?: string;
+  type: string;
+  title: string;
+  subtitle: string;
+  amount_cents: number;
+  coin_delta: number;
+  status: string;
+  created_at: number;
+}
+
+export interface FinanceRechargeRow {
+  id: string;
+  user_id: string;
+  username?: string;
+  channel: string;
+  amount_cents: number;
+  coins: number;
+  status: string;
+  trade_no?: string;
+  created_at: number;
+  paid_at?: number;
+}
+
+export interface FinanceTipRow {
+  id: string;
+  channel_id: string;
+  sender_id: string;
+  sender_name?: string;
+  recipient_id: string;
+  recipient_name?: string;
+  coins: number;
+  income_cents: number;
+  recipient_share_bps: number;
+  coins_per_yuan: number;
+  status: string;
+  created_at: number;
+}
+
+export interface FinanceWalletRow {
+  user_id: string;
+  username?: string;
+  kcoin: number;
+  available: number;
+  frozen: number;
+  total_income: number;
+  apple_refund_debt: number;
+  updated_at: number;
+}
+
+export type FinanceQuery = Record<string, string | number | undefined>;
+
+export const fetchFinanceOverview = async (ledger: FinanceLedger) =>
+  (await api.get<FinanceOverview>('/finance/overview', { params: { ledger } })).data;
+
+export const fetchFinanceList = async <T,>(kind: 'transactions' | 'recharges' | 'voice-tips' | 'wallets', params: FinanceQuery) =>
+  (await api.get<Page<T>>(`/finance/${kind}`, { params })).data;

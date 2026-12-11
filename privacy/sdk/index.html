@@ -1,0 +1,126 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>第三方 SDK 清单 - KOKO空空</title>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  :root {
+    --deep-blue: #0a0906;
+    --space-blue: #121008;
+    --nebula-purple: #ffc107;
+    --neon-cyan: #ffd54f;
+    --magic-pink: #ff8f00;
+    --text-primary: #f7f2e4;
+    --text-secondary: #b8ae98;
+    --text-muted: #7d7460;
+    --gradient-text: linear-gradient(135deg, #ffd54f, #ff8f00);
+    --glass-bg: rgba(30, 24, 8, 0.4);
+    --glass-border: rgba(255, 193, 7, 0.25);
+  }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    background: var(--deep-blue);
+    color: var(--text-primary);
+    line-height: 1.9;
+    min-height: 100vh;
+    display: flex;
+    flex-direction: column;
+  }
+  .stars-bg {
+    position: fixed; top: 0; left: 0; width: 100%; height: 100%;
+    pointer-events: none; z-index: 0;
+    background:
+      radial-gradient(ellipse at 20% 20%, rgba(255,193,7,0.15) 0%, transparent 50%),
+      radial-gradient(ellipse at 80% 80%, rgba(255,143,0,0.1) 0%, transparent 50%);
+  }
+  .navbar {
+    position: sticky; top: 0; z-index: 1000;
+    padding: 16px 0;
+    background: rgba(10, 9, 6, 0.85);
+    backdrop-filter: blur(20px);
+    -webkit-backdrop-filter: blur(20px);
+    border-bottom: 1px solid rgba(255, 193, 7, 0.15);
+  }
+  .nav-container { max-width: 1200px; margin: 0 auto; padding: 0 24px; display: flex; align-items: center; justify-content: space-between; }
+  .nav-logo { display: flex; align-items: center; gap: 12px; text-decoration: none; color: #fff; }
+  .nav-logo img { height: 36px; width: auto; border-radius: 6px; box-shadow: 0 0 16px rgba(255,193,7,0.4); }
+  .nav-logo span { font-size: 18px; font-weight: 800; letter-spacing: 3px; background: var(--gradient-text); -webkit-background-clip: text; -webkit-text-fill-color: transparent; background-clip: text; }
+  .nav-back { color: var(--text-secondary); text-decoration: none; font-size: 14px; }
+  .nav-back:hover { color: var(--neon-cyan); }
+
+  main { flex: 1; position: relative; z-index: 1; padding: 60px 24px 80px; }
+  .container { max-width: 860px; margin: 0 auto; }
+  .page-header { text-align: center; margin-bottom: 40px; }
+  .page-tag { display: inline-block; padding: 6px 20px; border-radius: 20px; background: rgba(255,193,7,0.12); border: 1px solid rgba(255,193,7,0.35); color: var(--neon-cyan); font-size: 13px; letter-spacing: 3px; margin-bottom: 16px; }
+  .page-title { font-size: clamp(28px, 4vw, 40px); font-weight: 800; margin-bottom: 12px; }
+  .page-title .gradient { background: var(--gradient-text); -webkit-background-clip: text; -webkit-text-fill-color: transparent; background-clip: text; }
+  .page-desc { color: var(--text-secondary); font-size: 14px; }
+
+  .policy-content {
+    background: var(--glass-bg);
+    border: 1px solid var(--glass-border);
+    border-radius: 20px;
+    padding: 40px;
+    backdrop-filter: blur(10px);
+  }
+  .policy-content h2 { font-size: 20px; color: #fff; margin: 32px 0 14px; padding-left: 14px; border-left: 4px solid var(--neon-cyan); }
+  .policy-content h2:first-child { margin-top: 0; }
+  .policy-content h3 { font-size: 16px; color: var(--neon-cyan); margin: 20px 0 10px; }
+  .policy-content p { color: var(--text-secondary); font-size: 15px; margin-bottom: 14px; }
+  .policy-content ul { margin: 10px 0 14px 24px; color: var(--text-secondary); font-size: 15px; }
+  .policy-content li { margin-bottom: 8px; }
+  .policy-content a { color: var(--neon-cyan); text-decoration: none; }
+  .policy-content a:hover { text-decoration: underline; }
+  .policy-content strong { color: var(--text-primary); }
+
+  footer { border-top: 1px solid rgba(255,193,7,0.15); padding: 30px 24px; position: relative; z-index: 1; background: rgba(10, 9, 6, 0.6); text-align: center; }
+  footer p { color: var(--text-muted); font-size: 13px; margin-bottom: 6px; }
+  footer a { color: var(--text-muted); text-decoration: none; }
+  footer a:hover { color: var(--neon-cyan); }
+
+  @media (max-width: 600px) { .policy-content { padding: 24px; } }
+</style>
+</head>
+<body>
+<main>
+  <div class="container">
+    <div class="page-header">
+      <h1 class="page-title">第三方 SDK 清单</h1>
+    </div>
+    <div class="policy-content">
+      <p><a href="/privacy/">← 返回 KOKO 空空隐私政策</a></p>
+      <p>以下清单列出各 SDK 的提供方、使用场景、涉及的信息和权限，以及对应的隐私政策。</p>
+      <ul>
+<li><strong>极光推送 - JPush SDK - Android</strong><br>提供方：深圳市和讯华谷信息技术有限公司<br>使用目的和触发方式：Android 包名 cn.jpush.android。用于消息通知，用户同意隐私政策后注册设备并维持推送连接。<br>处理方式：通过 SDK 接口处理或传输实现该功能所需的信息；第三方按其隐私政策处理。<br>信息类型：设备标识符（Android ID、OAID、推送 token 等）、设备型号、系统版本、IP、网络状态、推送日志；IMEI、IMSI、MAC 等可选字段依系统限制和授权；集成的链路调节功能可能读取应用列表及运行进程<br>涉及权限：通知；其他信息受系统权限和 SDK 配置限制<br><a target="_blank" rel="noopener" href="https://www.jiguang.cn/license/privacy">隐私政策或数据处理说明</a></li>
+<li><strong>极光推送 JPush SDK - iOS</strong><br>提供方：深圳市和讯华谷信息技术有限公司<br>使用目的和触发方式：用于 iOS 消息通知，用户同意隐私政策后注册推送。<br>处理方式：通过 SDK 接口处理或传输实现该功能所需的信息；第三方按其隐私政策处理。<br>信息类型：推送 token、设备型号、系统版本、IP、网络状态、推送日志。<br>涉及权限：通知；其他信息受系统权限和 SDK 配置限制<br><a target="_blank" rel="noopener" href="https://www.jiguang.cn/license/privacy">隐私政策或数据处理说明</a></li>
+<li><strong>极光运营增长 - JOperate SDK - Android</strong><br>提供方：深圳市和讯华谷信息技术有限公司<br>使用目的和触发方式：Android 包名 cn.jiguang.joperate。推送组件附带的运营统计能力；集成不代表已开启所有运营功能<br>处理方式：通过 SDK 接口处理或传输实现该功能所需的信息；第三方按其隐私政策处理。<br>信息类型：设备标识、设备及网络信息、应用运行信息；实际处理取决于启用的统计功能<br>涉及权限：网络状态<br><a target="_blank" rel="noopener" href="https://www.jiguang.cn/license/privacy">隐私政策或数据处理说明</a></li>
+<li><strong>OPPO PUSH 客户端SDK</strong><br>提供方：广东欢太科技有限公司<br>使用目的和触发方式：Android 包名 com.heytap.msp。通过极光适配对应厂商设备离线通知；须完成渠道配置并在适用设备启用后使用<br>处理方式：通过 SDK 接口处理或传输实现该功能所需的信息；第三方按其隐私政策处理。<br>信息类型：推送 token、设备标识（如 OAID / AAID，依厂商）、设备型号、系统版本、应用包名和版本、网络状态、IP、消息送达及点击日志<br>涉及权限：通知、网络状态；设备信息依系统授权<br><a target="_blank" rel="noopener" href="https://open.oppomobile.com/new/developmentDoc/info?id=11228">隐私政策或数据处理说明</a></li>
+<li><strong>vivo推送SDK</strong><br>提供方：维沃移动通信有限公司<br>使用目的和触发方式：Android 包名 com.vivo.push。通过极光适配对应厂商设备离线通知；须完成渠道配置并在适用设备启用后使用<br>处理方式：通过 SDK 接口处理或传输实现该功能所需的信息；第三方按其隐私政策处理。<br>信息类型：推送 token、设备标识（如 OAID / AAID，依厂商）、设备型号、系统版本、应用包名和版本、网络状态、IP、消息送达及点击日志<br>涉及权限：通知、网络状态；设备信息依系统授权<br><a target="_blank" rel="noopener" href="https://dev.vivo.com.cn/documentCenter/doc/878">隐私政策或数据处理说明</a></li>
+<li><strong>小米推送</strong><br>提供方：北京小米移动软件有限公司<br>使用目的和触发方式：Android 包名 com.xiaomi.push。通过极光适配对应厂商设备离线通知；须完成渠道配置并在适用设备启用后使用<br>处理方式：通过 SDK 接口处理或传输实现该功能所需的信息；第三方按其隐私政策处理。<br>信息类型：推送 token、设备标识（如 OAID / AAID，依厂商）、设备型号、系统版本、应用包名和版本、网络状态、IP、消息送达及点击日志<br>涉及权限：通知、网络状态；设备信息依系统授权<br><a target="_blank" rel="noopener" href="https://dev.mi.com/console/doc/detail?pId=1822">隐私政策或数据处理说明</a></li>
+<li><strong>魅族推送SDK</strong><br>提供方：珠海星纪魅族信息技术有限公司<br>使用目的和触发方式：Android 包名 com.meizu.cloud.pushsdk。通过极光适配对应厂商设备离线通知；须完成渠道配置并在适用设备启用后使用<br>处理方式：通过 SDK 接口处理或传输实现该功能所需的信息；第三方按其隐私政策处理。<br>信息类型：推送 token、设备标识（如 OAID / AAID，依厂商）、设备型号、系统版本、应用包名和版本、网络状态、IP、消息送达及点击日志<br>涉及权限：通知、网络状态；设备信息依系统授权<br><a target="_blank" rel="noopener" href="https://open.flyme.cn/docs?id=202">隐私政策或数据处理说明</a></li>
+<li><strong>华为推送 SDK / 华为设备标识服务</strong><br>提供方：华为软件技术有限公司<br>使用目的和触发方式：通过极光适配对应厂商设备离线通知；须完成渠道配置并在适用设备启用后使用<br>处理方式：通过 SDK 接口处理或传输实现该功能所需的信息；第三方按其隐私政策处理。<br>信息类型：推送 token、设备标识（如 OAID / AAID，依厂商）、设备型号、系统版本、应用包名和版本、网络状态、IP、消息送达及点击日志<br>涉及权限：通知、网络状态；设备信息依系统授权<br><a target="_blank" rel="noopener" href="https://consumer.huawei.com/cn/privacy/privacy-policy/">隐私政策或数据处理说明</a></li>
+<li><strong>荣耀推送 SDK</strong><br>提供方：深圳荣耀软件技术有限公司<br>使用目的和触发方式：通过极光适配对应厂商设备离线通知；须完成渠道配置并在适用设备启用后使用<br>处理方式：通过 SDK 接口处理或传输实现该功能所需的信息；第三方按其隐私政策处理。<br>信息类型：推送 token、设备标识（如 OAID / AAID，依厂商）、设备型号、系统版本、应用包名和版本、网络状态、IP、消息送达及点击日志<br>涉及权限：通知、网络状态；设备信息依系统授权<br><a target="_blank" rel="noopener" href="https://www.honor.com/cn/privacy/privacy-policy/">隐私政策或数据处理说明</a></li>
+<li><strong>APP支付客户端SDK</strong><br>提供方：支付宝(杭州)信息技术有限公司<br>使用目的和触发方式：Android 包名 com.alipay.sdk。仅 Android；用户发起支付宝支付时完成付款与交易风险校验<br>处理方式：通过 SDK 接口处理或传输实现该功能所需的信息；第三方按其隐私政策处理。<br>信息类型：订单及交易信息、设备型号、系统版本、IP、网络状态、设备标识和支付安全相关设备环境信息；依系统授权获取<br>涉及权限：网络；设备信息依系统权限<br><a target="_blank" rel="noopener" href="https://opendocs.alipay.com/open/54/01g6qm#%E6%94%AF%E4%BB%98%E5%AE%9D%20App%20%E6%94%AF%E4%BB%98%E5%AE%A2%E6%88%B7%E7%AB%AF%20SDK%20%E9%9A%90%E7%A7%81%E6%94%BF%E7%AD%96">隐私政策或数据处理说明</a></li>
+<li><strong>微信OpenSDK Android</strong><br>提供方：深圳市腾讯计算机系统有限公司<br>使用目的和触发方式：Android 包名 com.tencent.mm.opensdk。用户主动选择平台分享时唤起目标应用、传递分享素材及处理回调<br>处理方式：通过 SDK 接口处理或传输实现该功能所需的信息；第三方按其隐私政策处理。<br>信息类型：用户选择分享的文字、图片或视频、分享链接、应用信息、设备及网络信息、目标应用安装状态（用于判断能否唤起）<br>涉及权限：用户主动选择的媒体文件；不要求读取全部相册<br><a target="_blank" rel="noopener" href="https://support.weixin.qq.com/cgi-bin/mmsupportacctnodeweb-bin/pages/RYiYJkLOrQwu0nb8">隐私政策或数据处理说明</a></li>
+<li><strong>抖音openSDK（安卓版）</strong><br>提供方：北京微播视界科技有限公司<br>使用目的和触发方式：Android 包名 com.bytedance.sdk.open.douyin。用户主动选择平台分享时唤起目标应用、传递分享素材及处理回调<br>处理方式：通过 SDK 接口处理或传输实现该功能所需的信息；第三方按其隐私政策处理。<br>信息类型：用户选择分享的文字、图片或视频、分享链接、应用信息、设备及网络信息、目标应用安装状态（用于判断能否唤起）<br>涉及权限：用户主动选择的媒体文件；不要求读取全部相册<br><a target="_blank" rel="noopener" href="https://developer.open-douyin.com/docs/resource/zh-CN/dop/operation-standard/service-protocol/douyinsdk_pingtaiyinsizhengce">隐私政策或数据处理说明</a></li>
+<li><strong>快手开放平台 SDK</strong><br>提供方：北京快手科技有限公司<br>使用目的和触发方式：用户主动选择平台分享时唤起目标应用、传递分享素材及处理回调<br>处理方式：通过 SDK 接口处理或传输实现该功能所需的信息；第三方按其隐私政策处理。<br>信息类型：用户选择分享的文字、图片或视频、分享链接、应用信息、设备及网络信息、目标应用安装状态（用于判断能否唤起）<br>涉及权限：用户主动选择的媒体文件；不要求读取全部相册<br><a target="_blank" rel="noopener" href="https://www.kuaishou.com/about/policy">隐私政策或数据处理说明</a></li>
+<li><strong>小红书分享 SDK</strong><br>提供方：行吟信息科技（上海）有限公司<br>使用目的和触发方式：用户主动选择平台分享时唤起目标应用、传递分享素材及处理回调<br>处理方式：通过 SDK 接口处理或传输实现该功能所需的信息；第三方按其隐私政策处理。<br>信息类型：用户选择分享的文字、图片或视频、分享链接、应用信息、设备及网络信息、目标应用安装状态（用于判断能否唤起）<br>涉及权限：用户主动选择的媒体文件；不要求读取全部相册<br><a target="_blank" rel="noopener" href="https://www.xiaohongshu.com/crown/community/privacy">隐私政策或数据处理说明</a></li>
+<li><strong>音频SDK</strong><br>提供方：上海声网科技有限公司<br>使用目的和触发方式：Android 包名 io.agora.rtc2.audio。用于语音房和语音通话的实时音频传输。<br>处理方式：通过 SDK 接口处理或传输实现该功能所需的信息；第三方按其隐私政策处理。<br>信息类型：音频流、频道与用户标识、设备型号、系统版本、IP、网络状态、通话质量日志、蓝牙音频设备信息<br>涉及权限：麦克风；使用蓝牙音频时的蓝牙权限；当前语音功能不采集摄像头画面<br><a target="_blank" rel="noopener" href="https://www.shengwang.cn/SDK-privacy-policy/">隐私政策或数据处理说明</a></li>
+<li><strong>视频SDK</strong><br>提供方：上海声网科技有限公司<br>使用目的和触发方式：Android 包名 io.agora.rtc2.video。随实时通信组件集成，用于支撑音视频能力。当前 KOKO 语音房和语音通话仅使用音频功能。<br>处理方式：通过 SDK 接口处理或传输实现该功能所需的信息；第三方按其隐私政策处理。<br>信息类型：设备品牌和型号、操作系统版本、CPU 和内存信息、IP 地址、网络接入方式和类型、频道内用户标识及通话质量日志。当前语音场景不采集摄像头画面。<br>涉及权限：网络；语音功能使用麦克风，使用蓝牙音频时涉及蓝牙权限<br><a target="_blank" rel="noopener" href="https://www.shengwang.cn/SDK-privacy-policy/">隐私政策或数据处理说明</a></li>
+<li><strong>WebRTC / LiveKit 实时通信组件</strong><br>提供方：WebRTC 开源项目（Google 等贡献者）；LiveKit, Inc.<br>使用目的和触发方式：私密通话及实时音视频传输；使用时按功能申请权限<br>处理方式：通过 SDK 接口处理或传输实现该功能所需的信息；第三方按其隐私政策处理。<br>信息类型：通话音频、连接地址、IP、设备及网络信息；仅视频功能实际启用并获授权时采集画面<br>涉及权限：麦克风；摄像头仅适用视频功能<br><a target="_blank" rel="noopener" href="https://livekit.io/privacy-policy">隐私政策或数据处理说明</a></li>
+<li><strong>Firebase Cloud Messaging SDK</strong><br>提供方：Google LLC<br>使用目的和触发方式：极光附带的 FCM 推送适配；仅配置并启用该通道且设备支持时使用<br>处理方式：通过 SDK 接口处理或传输实现该功能所需的信息；第三方按其隐私政策处理。<br>信息类型：应用实例标识、推送 token、设备及应用信息、送达日志<br>涉及权限：通知、网络<br><a target="_blank" rel="noopener" href="https://firebase.google.com/support/privacy">隐私政策或数据处理说明</a></li>
+<li><strong>GoogleLocation / Google Play services 位置组件</strong><br>提供方：Google LLC<br>使用目的和触发方式：定位插件的 Android 实现；用户主动使用位置功能并授权后定位<br>处理方式：通过 SDK 接口处理或传输实现该功能所需的信息；第三方按其隐私政策处理。<br>信息类型：授权范围内的粗略或精确位置、设备与网络信息<br>涉及权限：位置（依功能和系统授权）<br><a target="_blank" rel="noopener" href="https://policies.google.com/privacy?hl=zh-CN">隐私政策或数据处理说明</a></li>
+<li><strong>GoogleAccountLogin / Google Play Billing Library</strong><br>提供方：Google LLC<br>使用目的和触发方式：依赖中包含的账号和支付支持组件；当前 Android 业务不提供 Google 登录或 Google Play 付款入口<br>处理方式：通过 SDK 接口处理或传输实现该功能所需的信息；第三方按其隐私政策处理。<br>信息类型：当前无对应业务入口；如启用账号或付款，会涉及账号标识、购买订单及设备信息，启用前另行告知<br>涉及权限：当前不因这些组件申请额外权限<br><a target="_blank" rel="noopener" href="https://policies.google.com/privacy?hl=zh-CN">隐私政策或数据处理说明</a></li>
+<li><strong>Google ML Kit 条码扫描</strong><br>提供方：Google LLC<br>使用目的和触发方式：用户使用扫一扫时识别二维码<br>处理方式：通过 SDK 接口处理或传输实现该功能所需的信息；第三方按其隐私政策处理。<br>信息类型：摄像头图像用于识别、设备及组件诊断信息；不将识别画面作为聊天内容上传<br>涉及权限：摄像头<br><a target="_blank" rel="noopener" href="https://developers.google.com/ml-kit/terms">隐私政策或数据处理说明</a></li>
+<li><strong>Sentry Flutter / GlitchTip（自建接收端）</strong><br>提供方：Functional Software, Inc.（Sentry 开源 SDK）；本平台自建 GlitchTip 接收端<br>使用目的和触发方式：配置并启用崩溃监控时收集错误诊断；本平台接收日志<br>处理方式：通过 SDK 接口处理或传输实现该功能所需的信息；第三方按其隐私政策处理。<br>信息类型：设备型号、系统及 App 版本、错误堆栈、网络及运行诊断信息<br>涉及权限：网络状态<br><a target="_blank" rel="noopener" href="https://sentry.io/privacy/">隐私政策或数据处理说明</a></li>
+<li><strong>阿里云号码认证 SDK</strong><br>提供方：阿里云计算有限公司<br>使用目的和触发方式：用户选择本机号码快捷登录时进行运营商认证<br>处理方式：通过 SDK 接口处理或传输实现该功能所需的信息；第三方按其隐私政策处理。<br>信息类型：手机号码、运营商、设备及网络信息、IP、认证结果<br>涉及权限：依系统及运营商认证要求<br><a target="_blank" rel="noopener" href="https://terms.aliyun.com/legal-agreement/terms/suit_bu1_ali_cloud/suit_bu1_ali_cloud202112211045_86198.html">隐私政策或数据处理说明</a></li>
+<li><strong>阿里云融合认证 / 滑块验证码 SDK</strong><br>提供方：阿里云计算有限公司<br>使用目的和触发方式：登录注册的安全验证和防刷校验<br>处理方式：通过 SDK 接口处理或传输实现该功能所需的信息；第三方按其隐私政策处理。<br>信息类型：设备及网络环境、IP、触控与验证行为、验证结果<br>涉及权限：网络<br><a target="_blank" rel="noopener" href="https://terms.aliyun.com/legal-agreement/terms/suit_bu1_ali_cloud/suit_bu1_ali_cloud202112211045_86198.html">隐私政策或数据处理说明</a></li>
+<li><strong>Gson / Apache HttpComponents 等基础开源库</strong><br>提供方：Google / Apache Software Foundation<br>使用目的和触发方式：数据序列化及网络请求的基础支持，不是独立广告或统计服务<br>处理方式：通过 SDK 接口处理或传输实现该功能所需的信息；第三方按其隐私政策处理。<br>信息类型：自身不独立收集个人信息；处理内容由调用的具体业务决定<br>涉及权限：无独立敏感权限<br><a target="_blank" rel="noopener" href="https://www.apache.org/foundation/policies/privacy.html">隐私政策或数据处理说明</a></li>
+      </ul>
+    </div>
+  </div>
+</main>
+</body>
+</html>

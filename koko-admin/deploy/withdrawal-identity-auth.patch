@@ -1,0 +1,171 @@
+--- a/app.py
++++ b/app.py
+@@ -1278,6 +1278,7 @@
+ class KycReq(BaseModel):
+     name: str
+     id_number: str
++    for_withdrawal: bool = False
+ 
+ 
+ async def _user_id_by_token(token: str) -> str:
+@@ -1308,8 +1309,15 @@
+         raise HTTPException(501, "实名核验服务即将开放，敬请期待")
+ 
+     uid = await _user_id_by_token(x_session_token)
+-    if rds.get(f"koko:kyc:{uid}"):
+-        raise HTTPException(409, "该账号已完成实名认证")
++    identity_key = f"koko:kyc:{uid}"
++    current = rds.get(identity_key)
++    previous = json.loads(current) if current else {}
++    cipher = None
++    if req.for_withdrawal:
++        from wallet_withdrawals import withdrawal_identity_cipher
++        cipher = withdrawal_identity_cipher()
++    if current and (cipher is None or previous.get("encrypted_verified_name")):
++        raise HTTPException(409, "该账号已完成对应实名认证，请刷新状态")
+ 
+     name = req.name.strip()
+     idc = req.id_number.strip().upper()
+@@ -1320,11 +1328,22 @@
+     if _id_age(idc) < 18:
+         raise HTTPException(400, "未满 18 周岁暂不支持实名认证")
+ 
++    name_masked, idcard_masked = _mask_name(name), _mask_idcard(idc)
++    if current and (
++        previous.get("name_masked") != name_masked
++        or previous.get("idcard_masked") != idcard_masked
++    ):
++        raise HTTPException(409, "提交的身份资料与原实名记录不一致")
++
+     # 防刷：每用户每天最多 5 次核验（核验接口按次计费）
+     import datetime
+     day = datetime.date.today().isoformat()
+     att_key = f"koko:kyc:attempts:{uid}:{day}"
+-    if int(rds.get(att_key) or 0) >= KYC_MAX_ATTEMPTS_PER_DAY:
++    with rds.pipeline(transaction=True) as pipe:
++        pipe.incr(att_key)
++        pipe.expire(att_key, 86400 * 2, nx=True)
++        attempts, _ = pipe.execute()
++    if attempts > KYC_MAX_ATTEMPTS_PER_DAY:
+         raise HTTPException(429, "今日核验次数已达上限，请明天再试")
+ 
+     async with httpx.AsyncClient(timeout=10) as c:
+@@ -1336,9 +1355,6 @@
+             },
+             data={"name": name, "idcard": idc},
+         )
+-    rds.incr(att_key)
+-    rds.expire(att_key, 86400 * 2)
+-
+     if r.status_code != 200:
+         raise HTTPException(502, "核验服务异常，请稍后重试")
+     try:
+@@ -1349,13 +1365,20 @@
+     # result 码或 desc 文案任一命中即视为一致（双保险，防服务商字段变动）
+     passed = str(d.get("result", "")) in KYC_PASS_VALUES or d.get("desc") == "一致"
+     if passed:
+-        # 只存掩码，不落明文（合规：最小化收集）
+-        rds.set(f"koko:kyc:{uid}", json.dumps({
+-            "name_masked": _mask_name(name),
+-            "idcard_masked": _mask_idcard(idc),
+-            "at": int(time.time()),
+-        }))
+-        return {"ok": True, "name_masked": _mask_name(name)}
++        record = {"name_masked": name_masked, "idcard_masked": idcard_masked,
++                  "at": int(time.time())}
++        if cipher is not None:
++            record["encrypted_verified_name"] = cipher.encrypt(name.encode()).decode()
++        stored = rds.eval(
++            """
++            if (redis.call('GET', KEYS[1]) or '') ~= ARGV[1] then return 0 end
++            redis.call('SET', KEYS[1], ARGV[2])
++            return 1
++            """, 1, identity_key, current or "", json.dumps(record),
++        )
++        if not stored:
++            raise HTTPException(409, "实名状态已更新，请刷新后查看")
++        return {"ok": True, "name_masked": name_masked}
+     raise HTTPException(400, "姓名与身份证号不一致，请确认后重试")
+ 
+ 
+--- a/wallet_withdrawals.py
++++ b/wallet_withdrawals.py
+@@ -63,22 +63,32 @@
+     return os.getenv("WALLET_WITHDRAWAL_REQUIRE_ALIPAY", "false").lower() == "true"
+ 
+ 
++def withdrawal_identity_cipher():
++    if not enabled() or not requires_alipay_account():
++        raise HTTPException(503, "提现实名核验暂未开放")
++    try:
++        return Fernet(os.environ["WALLET_WITHDRAWAL_ACCOUNT_KEY"].encode())
++    except (KeyError, ValueError):
++        raise HTTPException(503, "收款账号服务暂不可用") from None
++
++
++def withdrawal_identity(uid):
++    raw = rds.get(f"koko:kyc:{uid}")
++    return (json.loads(raw) if raw else {}).get("encrypted_verified_name")
++
++
+ class AlipayAccountRequest(BaseModel):
+     model_config = ConfigDict(extra="forbid", str_strip_whitespace=True)
+     account: str = Field(min_length=5, max_length=128)
+ 
+ 
+ def bind_alipay_account(uid, account):
+-    if not enabled() or not requires_alipay_account():
+-        raise HTTPException(503, "支付宝收款账号绑定暂未开放")
+-    if not verified(uid):
+-        raise HTTPException(403, "请先完成实名认证")
++    cipher = withdrawal_identity_cipher()
++    encrypted_name = withdrawal_identity(uid)
++    if not encrypted_name:
++        raise HTTPException(403, "请先完成提现实名核验")
+     if not re.fullmatch(r"1[0-9]{10}|[^\s@]+@[^\s@]+\.[^\s@]+", account):
+         raise HTTPException(422, "请输入有效的支付宝手机号或邮箱")
+-    try:
+-        cipher = Fernet(os.environ["WALLET_WITHDRAWAL_ACCOUNT_KEY"].encode())
+-    except (KeyError, ValueError):
+-        raise HTTPException(503, "收款账号服务暂不可用") from None
+     masked = f"{account[:3]}****{account[-4:]}" if account.isascii() and account.isdigit() else f"{account[0]}***@***"
+     mdb.wallets.update_one(
+         {"_id": uid},
+@@ -87,6 +97,7 @@
+          "$set": {"withdrawal_alipay": {
+             "encrypted_account": cipher.encrypt(account.encode()).decode(),
+             "masked_account": masked,
++            "encrypted_verified_name": encrypted_name,
+         }}},
+         upsert=True,
+     )
+@@ -110,9 +121,13 @@
+     wallet = mdb.wallets.find_one({"_id": uid}) or {}
+     pending = wallet.get("withdrawal_pending")
+     orders = wallet.get("withdrawals", {})
++    destination = wallet.get("withdrawal_alipay") or {}
++    identity = withdrawal_identity(uid)
+     return {"enabled": enabled(), "verified": verified(uid),
++            "withdrawal_identity_ready": bool(identity),
+             "requires_alipay_account": requires_alipay_account(),
+-            "masked_alipay_account": wallet.get("withdrawal_alipay", {}).get("masked_account"),
++            "masked_alipay_account": destination.get("masked_account")
++            if identity and destination.get("encrypted_verified_name") == identity else None,
+             "available_cents": available(uid, wallet) if enabled() else 0,
+             "min_cents": MIN_CENTS, "max_cents": MAX_CENTS,
+             "pending": public_order(orders.get(pending)),
+@@ -140,8 +155,12 @@
+     order = {"request_id": req.request_id, "amount_cents": req.amount_cents,
+              "status": "pending", "created_at": int(time.time())}
+     destination = wallet.get("withdrawal_alipay")
+-    if requires_alipay_account() and not destination:
+-        raise HTTPException(409, "请先绑定支付宝收款账号")
++    if requires_alipay_account():
++        identity = withdrawal_identity(uid)
++        if not identity:
++            raise HTTPException(409, "请先完成提现实名核验")
++        if not destination or destination.get("encrypted_verified_name") != identity:
++            raise HTTPException(409, "请绑定支付宝收款账号")
+     destination_filter = {}
+     if destination:
+         order["alipay_destination"] = destination

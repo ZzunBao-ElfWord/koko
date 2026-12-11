@@ -4,10 +4,16 @@ import {
   api,
   errText,
   fetchSpaceBanner,
+  fetchPendingSpaceBanner,
+  publishSpaceBanner,
   fetchSpaceBans,
   fetchSpaceHeaderLink,
+  fetchSpacePublicJoin,
+  moveSpaceChannelOrder,
+  type SpaceChannelOrderMove,
   reviewSpaceBanner,
   updateSpaceHeaderLink,
+  updateSpacePublicJoin,
 } from '../api/client';
 import { Badge, Button, Card, EmptyState, Input, PageHeader } from '../components/ui/primitives';
 import ConfirmDialog from '../components/ui/ConfirmDialog';
@@ -48,7 +54,7 @@ interface ChannelRow {
 }
 
 type View = 'list' | 'detail';
-type Tab = 'members' | 'channels' | 'link' | 'bans';
+type Tab = 'members' | 'channels' | 'public-join' | 'link' | 'bans';
 
 export default function Spaces() {
   const [view, setView] = useState<View>('list');
@@ -177,6 +183,9 @@ function SpaceDetail({ space, onBack }: { space: SpaceRow; onBack: () => void })
         <Button variant={tab === 'channels' ? 'primary' : 'secondary'} onClick={() => setTab('channels')}>
           频道管理
         </Button>
+        <Button variant={tab === 'public-join' ? 'primary' : 'secondary'} onClick={() => setTab('public-join')}>
+          公开加入
+        </Button>
         <Button variant={tab === 'link' ? 'primary' : 'secondary'} onClick={() => setTab('link')}>
           头部链接
         </Button>
@@ -189,6 +198,8 @@ function SpaceDetail({ space, onBack }: { space: SpaceRow; onBack: () => void })
         <MembersPanel spaceId={space.id} />
       ) : tab === 'channels' ? (
         <ChannelsPanel spaceId={space.id} />
+      ) : tab === 'public-join' ? (
+        <PublicJoinPanel spaceId={space.id} />
       ) : tab === 'link' ? (
         <div className="space-y-4">
           <HeaderLinkPanel spaceId={space.id} />
@@ -201,10 +212,69 @@ function SpaceDetail({ space, onBack }: { space: SpaceRow; onBack: () => void })
   );
 }
 
+function PublicJoinPanel({ spaceId }: { spaceId: string }) {
+  const queryClient = useQueryClient();
+  const queryKey = ['space-public-join', spaceId];
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  const { data, error, isPending } = useQuery({
+    queryKey,
+    queryFn: () => fetchSpacePublicJoin(spaceId),
+  });
+  const update = useMutation({
+    mutationFn: (discoverable: boolean) => updateSpacePublicJoin(spaceId, discoverable),
+    onSuccess: (state) => {
+      queryClient.setQueryData(queryKey, state);
+      setConfirmOpen(false);
+    },
+  });
+
+  return (
+    <Card className="space-y-3 p-4">
+      <h3 className="font-medium">公开加入</h3>
+      {isPending ? <p>加载中…</p> : error ? (
+        <p role="alert" className="text-red-600">{errText(error, '读取公开加入状态失败')}</p>
+      ) : data && (
+        <>
+          <p className="text-sm text-gray-600">
+            开启后，用户可以通过空间 ID 或已绑定此空间的发现页卡片直接加入。
+          </p>
+          <p className="text-sm">空间 ID {spaceId}</p>
+          <p role="status" className="text-sm">当前状态 {data.discoverable ? '已开启' : '已关闭'}</p>
+          <Button
+            variant={data.discoverable ? 'secondary' : 'primary'}
+            disabled={update.isPending}
+            onClick={() => {
+              update.reset();
+              if (data.discoverable) update.mutate(false);
+              else setConfirmOpen(true);
+            }}
+          >
+            {update.isPending ? '保存中…' : data.discoverable ? '关闭公开加入' : '开启公开加入'}
+          </Button>
+          <ConfirmDialog
+            open={confirmOpen}
+            title="开启公开加入"
+            description="开启后，知道空间 ID 的用户可以直接加入，无需邀请码。"
+            confirmText="开启公开加入"
+            danger={false}
+            loading={update.isPending}
+            onConfirm={() => update.mutate(true)}
+            onCancel={() => { if (!update.isPending) setConfirmOpen(false); }}
+          >
+            {update.error && <p role="alert" className="text-sm text-red-600">{errText(update.error, '更新公开加入状态失败')}</p>}
+          </ConfirmDialog>
+          {!confirmOpen && update.error && <p role="alert" className="text-sm text-red-600">{errText(update.error, '更新公开加入状态失败')}</p>}
+        </>
+      )}
+    </Card>
+  );
+}
+
 // ===== 头部链接（空间头部卡片点击跳转地址） =====
 function HeaderLinkPanel({ spaceId }: { spaceId: string }) {
   const queryClient = useQueryClient();
   const [link, setLink] = useState('');
+  const [image, setImage] = useState('');
   const [saved, setSaved] = useState(false);
 
   const { data, isLoading, error } = useQuery({
@@ -214,13 +284,13 @@ function HeaderLinkPanel({ spaceId }: { spaceId: string }) {
 
   useEffect(() => {
     setLink(data?.header_link ?? '');
+    setImage(data?.discovery_image ?? '');
   }, [data]);
 
   const mutation = useMutation({
-    mutationFn: (value: string) => updateSpaceHeaderLink(spaceId, value),
-    onSuccess: (_res, value) => {
+    mutationFn: () => updateSpaceHeaderLink(spaceId, { header_link: link.trim(), discovery_image: image.trim() }),
+    onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ['space-header-link', spaceId] });
-      setLink(value);
       setSaved(true);
     },
   });
@@ -230,31 +300,46 @@ function HeaderLinkPanel({ spaceId }: { spaceId: string }) {
   return (
     <Card>
       <div className="max-w-2xl space-y-3 p-6">
-        <div>
-          <div className="mb-1 text-sm font-medium text-gray-900">头部跳转链接</div>
-          <div className="text-xs text-gray-500">
-            点击该空间社区顶部卡片时跳转的地址，每个空间独立配置；留空表示不跳转。仅支持 http:// 或 https:// 地址。
-          </div>
-        </div>
+        {error && <div className="text-sm text-red-600">{errText(error, '读取配置失败')}</div>}
+            <div>
+              <div className="mb-1 text-sm font-medium text-gray-900">头部跳转链接</div>
+              <div className="text-xs text-gray-500">
+                点击该空间社区顶部卡片时跳转的地址，每个空间独立配置；留空表示不跳转。仅支持 http:// 或 https:// 地址。
+              </div>
+            </div>
 
-        {error ? <div className="text-sm text-red-600">{errText(error, '读取链接失败')}</div> : null}
-
-        <Input
-          type="url"
-          placeholder="https://example.com/activity"
-          value={link}
-          disabled={isLoading || mutation.isPending}
-          onChange={(e) => {
-            setLink(e.target.value);
-            setSaved(false);
-          }}
-        />
-
+            <Input
+              type="url"
+              placeholder="https://example.com/activity"
+              value={link}
+              disabled={isLoading || mutation.isPending}
+              onChange={(e) => {
+                setLink(e.target.value);
+                setSaved(false);
+              }}
+            />
+            <label className="block space-y-1 text-sm">
+              <span>发现页横幅图片地址</span>
+              <Input
+                type="url"
+                placeholder="https://…"
+                value={image}
+                disabled={isLoading || mutation.isPending}
+                onChange={(e) => {
+                  setImage(e.target.value);
+                  setSaved(false);
+                }}
+              />
+              <span className="block text-xs text-gray-500">留空时使用原空间头图。</span>
+            </label>
+            {image.startsWith('https://') && (
+              <img src={image} alt="发现页横幅预览" referrerPolicy="no-referrer" className="max-h-32 rounded object-cover" />
+            )}
         <div className="flex items-center gap-3">
           <Button
             variant="primary"
-            disabled={isLoading || mutation.isPending}
-            onClick={() => mutation.mutate(link.trim())}
+            disabled={isLoading || !!error || mutation.isPending}
+            onClick={() => mutation.mutate()}
           >
             {mutation.isPending ? '保存中…' : '保存'}
           </Button>
@@ -286,6 +371,17 @@ function BannerPanel({ spaceId }: { spaceId: string }) {
   });
 
   const refresh = () => queryClient.invalidateQueries({ queryKey: ['space-banner', spaceId] });
+
+  const [file, setFile] = useState<File | null>(null);
+  const [inputVersion, setInputVersion] = useState(0);
+  const publish = useMutation({
+    mutationFn: (image: File) => publishSpaceBanner(spaceId, image),
+    onSuccess: () => {
+      setFile(null);
+      setInputVersion((version) => version + 1);
+      return refresh();
+    },
+  });
 
   const review = useMutation({
     mutationFn: ({ action, attachmentId }: { action: 'approve' | 'reject'; attachmentId: string }) =>
@@ -336,6 +432,18 @@ function BannerPanel({ spaceId }: { spaceId: string }) {
           )}
         </div>
 
+        <div className="space-y-2">
+          <label className="block text-sm font-medium" htmlFor="space-cover-file">上传头图并直接发布</label>
+          <input key={inputVersion} id="space-cover-file" type="file" accept="image/png,image/jpeg,image/webp"
+            disabled={publish.isPending} onChange={(event) => setFile(event.target.files?.[0] ?? null)} />
+          <Button variant="primary" disabled={!file || publish.isPending || busy}
+            onClick={() => { if (file) publish.mutate(file); }}>
+            {publish.isPending ? '发布中…' : '直接发布'}
+          </Button>
+          {publish.isError && <div role="alert" className="text-sm text-red-600">{errText(publish.error, '发布失败')}</div>}
+          {publish.isSuccess && <div role="status" className="text-sm text-green-700">头图已发布</div>}
+        </div>
+
         {pending ? (
           <div className="space-y-2 rounded-lg border border-gray-200 p-3">
             <div className="flex items-center gap-2 text-xs text-gray-600">
@@ -353,11 +461,8 @@ function BannerPanel({ spaceId }: { spaceId: string }) {
               </Badge>
               {pending.uploaded_by ? <span>由 {pending.uploaded_by} 提交</span> : null}
             </div>
-            <img
-              src={pending.url}
-              alt="待审核头图"
-              className="h-28 w-64 rounded-lg border border-gray-200 object-cover"
-            />
+            <PendingBannerPreview key={pending.attachment_id} spaceId={spaceId}
+              attachmentId={pending.attachment_id} legacyUrl={pending.url} />
             {pending.status === 'rejected' && pending.note ? (
               <div className="text-xs text-red-600">驳回原因：{pending.note}</div>
             ) : null}
@@ -393,6 +498,30 @@ function BannerPanel({ spaceId }: { spaceId: string }) {
       </div>
     </Card>
   );
+}
+
+function PendingBannerPreview({ spaceId, attachmentId, legacyUrl }: { spaceId: string; attachmentId: string; legacyUrl: string }) {
+  const [url, setUrl] = useState('');
+  const [failed, setFailed] = useState(false);
+  useEffect(() => {
+    if (legacyUrl) return;
+    let active = true;
+    let objectUrl = '';
+    fetchPendingSpaceBanner(spaceId, attachmentId).then((image) => {
+      if (!active) return;
+      objectUrl = URL.createObjectURL(image);
+      setUrl(objectUrl);
+    }).catch(() => { if (active) setFailed(true); });
+    return () => {
+      active = false;
+      if (objectUrl) URL.revokeObjectURL(objectUrl);
+    };
+  }, [spaceId, attachmentId, legacyUrl]);
+
+  const src = legacyUrl || url;
+  return src
+    ? <img src={src} alt="提交的头图" className="h-28 w-64 rounded-lg border border-gray-200 object-cover" />
+    : <div className="text-xs text-gray-500">{failed ? '预览加载失败' : '正在加载预览…'}</div>;
 }
 
 function MembersPanel({ spaceId }: { spaceId: string }) {
@@ -528,7 +657,7 @@ function ChannelsPanel({ spaceId }: { spaceId: string }) {
   const [pendingDelete, setPendingDelete] = useState<ChannelRow | null>(null);
   const queryClient = useQueryClient();
 
-  const { data, isLoading, error } = useQuery<{ items: ChannelRow[]; total: number }>({
+  const { data, isLoading, error } = useQuery<{ items: ChannelRow[]; total: number; groups: { id: string; title: string; channels: string[] }[] }>({
     queryKey: ['space-channels', spaceId],
     queryFn: async () => {
       const { data } = await api.get(`/spaces/${spaceId}/channels`);
@@ -547,52 +676,66 @@ function ChannelsPanel({ spaceId }: { spaceId: string }) {
     },
   });
 
+  const move = useMutation({
+    mutationFn: (change: SpaceChannelOrderMove) => moveSpaceChannelOrder(spaceId, change),
+    onSettled: () => queryClient.invalidateQueries({ queryKey: ['space-channels', spaceId] }),
+  });
+  const busy = move.isPending || deleteMutation.isPending;
+  const groups = data?.groups ?? [];
+  const channelById = new Map(data?.items.map((channel) => [channel.id, channel]));
+  const grouped = new Set(groups.flatMap((group) => group.channels ?? []));
+  const ungrouped = (data?.items ?? []).filter((channel) => !grouped.has(channel.id));
+
+  const orderButtons = (ids: string[], index: number, label: string, groupId?: string) => (
+    <div className="inline-flex gap-2">
+      {([-1, 1] as const).map((direction) => (
+        <Button key={direction} variant="secondary" disabled={busy || !ids[index + direction]}
+          onClick={() => move.mutate({ group_id: groupId, id: ids[index], neighbor_id: ids[index + direction], direction })}>
+          <span aria-label={`${direction === -1 ? '上移' : '下移'}${label}`}>{direction === -1 ? '↑ 上移' : '↓ 下移'}</span>
+        </Button>
+      ))}
+    </div>
+  );
+
+  const channelRow = (channel: ChannelRow, controls?: React.ReactNode) => (
+    <div key={channel.id} className="flex flex-wrap items-center gap-3 border-t border-gray-100 px-4 py-2">
+      <div className="min-w-0 flex-1">
+        <div className="break-words text-sm font-medium">{channel.name}</div>
+        <div className="text-xs text-gray-500">{channel.type} · {channel.id.slice(0, 12)}…</div>
+      </div>
+      {controls}
+      <Button variant="danger" disabled={busy} onClick={() => setPendingDelete(channel)}>删除</Button>
+    </div>
+  );
+
   return (
     <Card>
-      {error ? (
-        <div className="p-6 text-sm text-red-600">{errText(error, '频道加载失败')}</div>
-      ) : (
-        <table className="min-w-full divide-y divide-gray-200">
-          <thead className="bg-gray-50">
-            <tr>
-              <th className="th">频道名</th>
-              <th className="th">类型</th>
-              <th className="th">频道 ID</th>
-              <th className="th text-right">操作</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-gray-100">
-            {isLoading ? (
-              <tr>
-                <td className="td text-gray-400" colSpan={4}>
-                  加载中…
-                </td>
-              </tr>
-            ) : data && data.items.length > 0 ? (
-              data.items.map((ch) => (
-                <tr key={ch.id}>
-                  <td className="td font-medium text-gray-900">{ch.name}</td>
-                  <td className="td">
-                    <Badge tone={ch.type === 'Text' ? 'green' : 'indigo'}>{ch.type}</Badge>
-                  </td>
-                  <td className="td font-mono text-xs text-gray-400">{ch.id.slice(0, 12)}…</td>
-                  <td className="td text-right">
-                    <Button variant="danger" onClick={() => setPendingDelete(ch)}>
-                      删除
-                    </Button>
-                  </td>
-                </tr>
-              ))
-            ) : (
-              <tr>
-                <td colSpan={4}>
-                  <EmptyState text="暂无频道" />
-                </td>
-              </tr>
-            )}
-          </tbody>
-        </table>
-      )}
+      <div className="space-y-3 p-4">
+        {error ? <div role="alert" className="text-sm text-red-600">{errText(error, '频道加载失败')}</div> : null}
+        {move.error ? <div role="alert" className="text-sm text-red-600">{errText(move.error, '排序保存失败')}</div> : null}
+        {move.isSuccess ? <div role="status" className="text-sm text-green-700">顺序已保存</div> : null}
+        {isLoading ? <p className="text-sm text-gray-500">加载中…</p> : null}
+        {groups.map((group, index) => (
+          <section key={group.id} className="overflow-hidden rounded-lg border border-gray-200">
+            <div className="flex flex-wrap items-center justify-between gap-2 bg-gray-50 px-4 py-2">
+              <h3 className="text-sm font-semibold">{group.title}</h3>
+              {orderButtons(groups.map((item) => item.id), index, group.title)}
+            </div>
+            {(group.channels ?? []).map((id, channelIndex) => {
+              const channel = channelById.get(id);
+              return channel ? channelRow(channel, orderButtons(group.channels, channelIndex, channel.name, group.id)) : null;
+            })}
+          </section>
+        ))}
+        {ungrouped.length > 0 && (
+          <section className="overflow-hidden rounded-lg border border-gray-200">
+            <h3 className="bg-gray-50 px-4 py-2 text-sm font-semibold">未分组频道</h3>
+            <p className="px-4 py-2 text-xs text-gray-500">将频道加入分组后即可调整顺序。</p>
+            {ungrouped.map((channel) => channelRow(channel))}
+          </section>
+        )}
+        {data && groups.length === 0 && ungrouped.length === 0 ? <EmptyState text="暂无频道" /> : null}
+      </div>
 
       <ConfirmDialog
         open={!!pendingDelete}
